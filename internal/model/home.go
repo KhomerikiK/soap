@@ -236,8 +236,8 @@ func Attention(in HomeInput) []Finding {
 		}
 	}
 	if in.NoFullDiskAccess { // 16
-		add(Finding{Key: "info/fda", Level: Info, Text: "Give your terminal Full Disk Access to see the Trash and iOS backups",
-			Short: "Give your terminal Full Disk Access", Tab: TabJunk})
+		add(Finding{Key: "info/fda", Level: Info, Text: "Trash and iOS backups may be hidden",
+			Short: "Trash access limited", Tab: TabJunk, Hint: "[P] Permissions"})
 	}
 
 	sort.SliceStable(out, func(i, j int) bool {

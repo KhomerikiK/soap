@@ -56,8 +56,8 @@ func openDupes(t *testing.T, fc *fakeCleanup) *harness {
 func TestDupesShowsSetsAndTicksNothing(t *testing.T) {
 	h := openDupes(t, dupesFixture())
 	s := h.screen()
-	for _, want := range []string{"7 Dupes", "8 Apps", "2 sets · frees up to 8.0 GB", "▾ trip.mov", "3 copies · 4.0 GB each · frees up to 8.0 GB",
-		"[ ] keep  ~/Movies/Trips", "[ ]       ~/Downloads", "[ ]       iCloud Drive  ", "made 2 Mar 2025", "in iCloud Drive", "▾ a.zip", "frees up to 0 B", "1 file couldn't be read."} {
+	for _, want := range []string{"7 Duplicates", "8 Apps", "2 sets · recoverable up to 8.0 GB", "▾ trip.mov", "3 copies · 4.0 GB each · recoverable up to 8.0 GB",
+		"[ ] [KEEP]  ~/Movies/Trips", "[ ]         ~/Downloads", "[ ]         iCloud Drive  ", "made 2 Mar 2025", "in iCloud Drive", "▾ a.zip", "recoverable up to 0 B", "1 file couldn't be read."} {
 		if !strings.Contains(s, want) {
 			t.Errorf("screen is missing %q:\n%s", want, s)
 		}
@@ -72,20 +72,20 @@ func TestDupesShowsSetsAndTicksNothing(t *testing.T) {
 	}
 }
 
-func TestDupesKTicksEveryCopyButTheKeptOne(t *testing.T) {
+func TestDupesDTicksEveryCopyButTheKeptOne(t *testing.T) {
 	fc := dupesFixture()
 	h := openDupes(t, fc)
-	h.press("down", "k")
+	h.press("down", "d")
 	cs := h.m.checks[model.ScreenDupes]
 	if cs.ticked["dupes/Movies/Trips/trip.mov"] || !cs.ticked["dupes/Downloads/trip.mov"] || cs.ticked["dupes/Downloads/a.zip"] {
 		t.Errorf("ticked = %v", cs.ticked)
 	}
 	if h.m.sel[h.m.tab] != 1 {
-		t.Error("k ticks on Dupes; it doesn't move the cursor")
+		t.Error("d ticks on Dupes; it doesn't move the cursor")
 	}
-	h.press("K")
+	h.press("D")
 	if !cs.ticked["dupes/Downloads/a.zip"] || cs.ticked["dupes/Documents/a.zip"] {
-		t.Errorf("K ticks every set: %v", cs.ticked)
+		t.Errorf("D ticks every set: %v", cs.ticked)
 	}
 	h.press("c")
 	if s := h.screen(); !strings.Contains(s, "Move 3 to the Trash?") {
@@ -119,7 +119,7 @@ func TestDupesCleanKeepsTheRestOfASet(t *testing.T) {
 		t.Fatalf("cleaned %+v", fc.cleaned)
 	}
 	s := h.screen()
-	if _, still := h.m.checks[model.ScreenDupes].items["dupes/Downloads/trip.mov"]; still || !strings.Contains(s, "2 copies · 4.0 GB each · frees up to 4.0 GB") {
+	if _, still := h.m.checks[model.ScreenDupes].items["dupes/Downloads/trip.mov"]; still || !strings.Contains(s, "2 copies · 4.0 GB each · recoverable up to 4.0 GB") {
 		t.Errorf("the set keeps its other two copies:\n%s", s)
 	}
 	for _, it := range h.m.checks[model.ScreenDupes].items {
@@ -131,7 +131,7 @@ func TestDupesCleanKeepsTheRestOfASet(t *testing.T) {
 
 func TestDupesRefusesToTickEveryCopy(t *testing.T) {
 	h := openDupes(t, dupesFixture())
-	h.press("down", "k", "space") // the kept copy of trip.mov, the last one unticked
+	h.press("down", "d", "space") // the kept copy of trip.mov, the last one unticked
 	if s := h.screen(); !strings.Contains(s, "Keep at least one copy of trip.mov.") {
 		t.Errorf("screen:\n%s", s)
 	}
@@ -171,7 +171,7 @@ func TestDupesScanRunsOnOtherTabsAndBlocksCleanUps(t *testing.T) {
 	if !strings.Contains(h.screen(), "finding copies") {
 		t.Errorf("the status bar shows the scan:\n%s", h.screen())
 	}
-	if cmd := h.press("c"); cmd != nil || h.m.confirm != nil || !strings.Contains(h.screen(), "Wait for the Dupes scan to finish") {
+	if cmd := h.press("c"); cmd != nil || h.m.confirm != nil || !strings.Contains(h.screen(), "Wait for the Duplicates scan to finish") {
 		t.Errorf("no clean-up starts during the scan:\n%s", h.screen())
 	}
 	h.press("7", "esc")
@@ -228,10 +228,10 @@ func TestDupesErrorLinesAreSorted(t *testing.T) {
 func TestDupesRescanLeavesNothingTicked(t *testing.T) {
 	fc := dupesFixture()
 	h := openDupes(t, fc)
-	h.press("K")
+	h.press("D")
 	cs := h.m.checks[model.ScreenDupes]
 	if !cs.ticked["dupes/Downloads/trip.mov"] {
-		t.Fatal("K should tick")
+		t.Fatal("D should tick")
 	}
 	h.pump(h.press("r"))
 	if len(fc.scans) != 2 {

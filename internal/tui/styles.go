@@ -11,7 +11,8 @@ var (
 	danger    = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
 	faint     = lipgloss.NewStyle().Faint(true)
 	selected  = lipgloss.NewStyle().Reverse(true)
-	activeTab = lipgloss.NewStyle().Reverse(true).Bold(true)
+	activeTab = accent.Reverse(true).Bold(true)
 	bold      = lipgloss.NewStyle().Bold(true)
-	chip      = lipgloss.NewStyle().Foreground(lipgloss.Color("6")).Background(lipgloss.Color("8")) // a tab named on Home
+	developer = lipgloss.NewStyle().Foreground(lipgloss.Color("5"))
+	chip      = accent.Bold(true) // a tab named on Home
 )

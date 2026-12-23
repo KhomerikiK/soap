@@ -216,21 +216,28 @@ func HomeDeps(home string, tools bool) (*Deps, error) {
 func runTUI(d *Deps, run sys.Runner) error {
 	resolver := sys.NewResolver()
 	owners := &ownerLookup{}
+	terminal := sys.TerminalName(os.Getenv("TERM_PROGRAM"))
+	if os.Getenv("SSH_CONNECTION") != "" {
+		terminal = "Remote shell (check the remote Mac)"
+	}
 	deps := tui.Deps{
-		Collect:   d.Collect,
-		Actions:   d.Actions,
-		Hostname:  resolver.Name,
-		UID:       d.UID,
-		MacOS:     macOSVersion(run),
-		Scan:      d.Scan,
-		Clean:     d.Clean,
-		History:   d.History,
-		Restore:   d.Restore,
-		Home:      d.Home,
-		Walk:      d.Walk,
-		List:      d.List,
-		Remeasure: d.Remeasure,
-		Reveal:    func(path string) error { return sys.Reveal(context.Background(), run, path) },
+		Terminal:    terminal,
+		CheckFolder: sys.CheckFolder,
+		OpenPrivacy: func(panel string) error { return sys.OpenPrivacy(context.Background(), run, panel) },
+		Collect:     d.Collect,
+		Actions:     d.Actions,
+		Hostname:    resolver.Name,
+		UID:         d.UID,
+		MacOS:       macOSVersion(run),
+		Scan:        d.Scan,
+		Clean:       d.Clean,
+		History:     d.History,
+		Restore:     d.Restore,
+		Home:        d.Home,
+		Walk:        d.Walk,
+		List:        d.List,
+		Remeasure:   d.Remeasure,
+		Reveal:      func(path string) error { return sys.Reveal(context.Background(), run, path) },
 	}
 	_, statErr := os.Stat(d.OwnerDBPath)
 	haveDB := statErr == nil

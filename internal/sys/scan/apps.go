@@ -255,7 +255,7 @@ func findApps(ctx context.Context, env Env) Result {
 		items = append(items, model.CleanItem{
 			ID: id, Screen: model.ScreenApps, Group: AppsGroup, Name: filepath.Base(a.path),
 			Detail: model.LastUsedText(opened[i], fromFiles[i], dated, env.Now(), days), Method: model.MethodTrash, Paths: []string{a.path},
-			Root: a.root, Bundle: a.path, Opened: opened[i], Stamp: &stamp, Blocked: a.blocked,
+			AppStore: a.receipt, Root: a.root, Bundle: a.path, Opened: opened[i], Stamp: &stamp, Blocked: a.blocked,
 			UnusedDays: model.UnusedFor(opened[i], dated || fromFiles[i], env.Now(), days),
 		})
 	}
@@ -277,21 +277,24 @@ func findApps(ctx context.Context, env Env) Result {
 			}
 		}
 	}
+	accessNote := func(issue model.AccessIssue, text string) {
+		notes = append(notes, model.Note{Screen: model.ScreenApps, Text: text, Access: issue})
+	}
 	for _, a := range apps {
 		if a.blocked == needsAppMgmt {
-			note("To remove apps that need App Management access, allow your terminal in System Settings › Privacy & Security › App Management, or move them to the Trash in Finder.")
+			accessNote(model.AccessAppManagement, "To remove apps that need App Management access, allow your terminal in System Settings › Privacy & Security › App Management, or move them to the Trash in Finder.")
 			break
 		}
 	}
 	switch lib.uuidHidden {
 	case 0:
 	case 1:
-		note("1 app container is named by a number, and which app it belongs to can't be read without Full Disk Access, so it's left out.")
+		accessNote(model.AccessAppData, "1 app container is named by a number, and which app it belongs to can't be read without Full Disk Access, so it's left out.")
 	default:
-		note(fmt.Sprintf("%d app containers are named by a number, and which app each belongs to can't be read without Full Disk Access, so they're left out.", lib.uuidHidden))
+		accessNote(model.AccessAppData, fmt.Sprintf("%d app containers are named by a number, and which app each belongs to can't be read without Full Disk Access, so they're left out.", lib.uuidHidden))
 	}
 	for _, dir := range lib.unreadable {
-		note("~/Library/" + dir + " can't be read without Full Disk Access, so leftovers in it aren't listed.")
+		accessNote(model.AccessAppData, "~/Library/"+dir+" can't be read without Full Disk Access, so leftovers in it aren't listed.")
 	}
 
 	items = measure(ctx, env.Sizer, items)

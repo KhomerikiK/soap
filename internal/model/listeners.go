@@ -10,6 +10,7 @@ import (
 
 // Listener is one row on the Ports screen: a process listening on a port over TCP or UDP.
 type Listener struct {
+	Project   string    `json:"-"`
 	Port      uint16    `json:"port"`
 	Proto     string    `json:"proto"` // tcp4, tcp6, tcp46, udp4, udp6, udp46
 	PID       int       `json:"pid"`
@@ -96,6 +97,14 @@ func BuildListeners(socks []Socket, procs map[int]Process, containers []Containe
 		}
 		if a.l.Container == "" {
 			a.l.Note = NoteFromArgs(args[k.pid])
+			// Only the entry script identifies a project. Option values can
+			// point into unrelated projects.
+			if fields := strings.Fields(args[k.pid]); a.l.Process == "node" && len(fields) > 1 && filepath.Base(fields[0]) == "node" {
+				arg := fields[1]
+				if root, _, ok := strings.Cut(arg, "/node_modules/"); ok && filepath.IsAbs(root) && root != "/" {
+					a.l.Project = filepath.Base(root)
+				}
+			}
 		}
 		a.l.Proto = k.transport + family(a.v4, a.v6)
 		if slices.Contains(a.binds, "*") {

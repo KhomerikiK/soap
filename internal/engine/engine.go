@@ -46,6 +46,7 @@ type Options struct {
 
 // Snapshot is everything the screens and CLI commands show, read at one moment.
 type Snapshot struct {
+	Processes map[int]model.Process `json:"-"`
 	Taken     time.Time
 	Listeners []model.Listener
 	Groups    []model.ConnGroup
@@ -93,6 +94,7 @@ func (e *Engine) Collect(ctx context.Context, opt Options) Snapshot {
 	for _, p := range procs {
 		byPID[p.PID] = p
 	}
+	snap.Processes = byPID
 	snap.Apps = model.GroupByApp(procs, opt.RawProcesses)
 
 	e.refreshContainers(ctx, now)

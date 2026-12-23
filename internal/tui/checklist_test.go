@@ -127,7 +127,7 @@ func openJunk(t *testing.T, fc *fakeCleanup) *harness {
 func TestJunkScanFillsTheScreen(t *testing.T) {
 	h := openJunk(t, junkFixture())
 	s := h.screen()
-	for _, want := range []string{"4 Junk", "5 Dev", "6 Disk", "Junk", "found 6.2 GB · 4.2 GB ticked", "Full Disk Access", "▸ [x] App caches", "6.0 GB", "3 items", "Logs and crash reports"} {
+	for _, want := range []string{"4 Cleanup", "5 Developer", "6 Disk", "Cleanup", "found 6.2 GB", "4.2 GB selected", "Full Disk Access", "▸ [x] App caches", "6.0 GB", "3 items", "Logs and crash reports"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("screen is missing %q:\n%s", want, s)
 		}
@@ -147,7 +147,7 @@ func TestTickingItemsAndGroups(t *testing.T) {
 		}
 	}
 	h.press("space")
-	if s := h.screen(); !strings.Contains(s, "▾ [ ] App caches") || !strings.Contains(s, "200 MB ticked") {
+	if s := h.screen(); !strings.Contains(s, "▾ [ ] App caches") || !strings.Contains(s, "200 MB selected") {
 		t.Errorf("space on a group unticks all of it:\n%s", s)
 	}
 	h.press("space")
@@ -163,7 +163,7 @@ func TestTickingItemsAndGroups(t *testing.T) {
 		t.Error("unticking one item makes the group partly ticked")
 	}
 	h.press("a")
-	if s := h.screen(); !strings.Contains(s, "4.2 GB ticked") || !strings.Contains(s, "Ticked the safe items only.") {
+	if s := h.screen(); !strings.Contains(s, "4.2 GB selected") || !strings.Contains(s, "Selected the safe items only.") {
 		t.Errorf("a resets to the safe items:\n%s", s)
 	}
 }
@@ -255,7 +255,7 @@ func TestNothingTicked(t *testing.T) {
 	if cmd := h.press("c"); cmd != nil {
 		t.Error("nothing to clean, so nothing should run")
 	}
-	if !strings.Contains(h.screen(), "Nothing is ticked.") {
+	if !strings.Contains(h.screen(), "Nothing is selected.") {
 		t.Errorf("screen:\n%s", h.screen())
 	}
 }
@@ -319,6 +319,10 @@ func TestStatusBarShowsFreeDiskSpace(t *testing.T) {
 	snap := portsSnapshot()
 	snap.DiskFree, snap.DiskTotal = 43*gib, 460*gib
 	h := newHarness(t, snap)
+	if !strings.Contains(h.screen(), "43.0 GB free") {
+		t.Error("missing dashboard free space")
+	}
+	h.press("1")
 	if !strings.Contains(h.screen(), "disk 43.0 GB free") {
 		t.Errorf("status bar:\n%s", h.screen())
 	}
@@ -476,7 +480,7 @@ func TestCleanedItemsComeBackUnticked(t *testing.T) {
 	if h.m.checks[model.ScreenJunk].ticked["junk/trash"] {
 		t.Error("a cleaned item came back ticked after the rescan")
 	}
-	if !strings.Contains(h.screen(), "4.2 GB ticked") {
+	if !strings.Contains(h.screen(), "4.2 GB selected") {
 		t.Errorf("only the safe items are ticked again:\n%s", h.screen())
 	}
 }

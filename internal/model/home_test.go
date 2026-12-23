@@ -124,7 +124,7 @@ func TestAttentionRules(t *testing.T) {
 			[]Finding{{Key: "space/trash", Level: Space, Text: "1.5 GB that soap moved still sits in the Trash", Size: gib + gib/2, Tab: TabJunk, Group: "Trash"}}},
 		{"the Trash, without Full Disk Access", HomeInput{History: []HistoryEntry{trashed(gib)}, NoFullDiskAccess: true}, []Finding{
 			{Key: "space/trash", Level: Space, Text: "1.0 GB that soap moved still sits in the Trash", Size: gib, Tab: -1, Hint: "empty it in Finder"},
-			{Key: "info/fda", Level: Info, Text: "Give your terminal Full Disk Access to see the Trash and iOS backups", Short: "Give your terminal Full Disk Access", Tab: TabJunk},
+			{Key: "info/fda", Level: Info, Text: "Trash and iOS backups may be hidden", Short: "Trash access limited", Tab: TabJunk, Hint: "[P] Permissions"},
 		}},
 		{"the Trash under 1 GB", HomeInput{History: []HistoryEntry{trashed(gib - 1)}}, nil},
 		{"the history unreadable", HomeInput{History: []HistoryEntry{trashed(9 * gib)}, HistoryErr: errors.New("no")}, nil},

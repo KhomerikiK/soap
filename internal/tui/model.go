@@ -31,7 +31,7 @@ var laterScreens []string
 // screen is one tab. Screens hold no state; everything they need is on the Model.
 type screen interface {
 	name() string
-	columns() []column
+	columns(width int) []column
 	sortModes() []string
 	hints() []hint
 	problem(m *Model) string    // a source error that replaces the table; "" when fine
@@ -52,16 +52,24 @@ type drawer interface {
 	draw(m *Model, width, height int) []string
 }
 
-// shortNamer is a screen with a shorter name for the tab line in narrow windows.
-type shortNamer interface{ shortName() string }
-
 type hint struct{ key, desc string }
 
+type overlayKind int
+
+const (
+	noOverlay overlayKind = iota
+	helpOverlay
+	guideOverlay
+	permissionOverlay
+	resultsOverlay
+)
+
 type confirmation struct {
-	text   string // the question, on the message line
-	detail string // extra context, on the key line before [y] and [n]
-	danger bool
-	yes    tea.Cmd // what runs on y or enter
+	text    string // the action and its consequences
+	detail  string // secondary context in the confirmation panel
+	danger  bool
+	preview bool    // allow navigation through the cleanup queue
+	yes     tea.Cmd // what runs on y
 	// working is shown on the message line while yes runs, so slow actions don't look frozen.
 	working string
 	// cancel, when set, runs when the answer is no.
@@ -70,11 +78,17 @@ type confirmation struct {
 
 // Model is the root Bubble Tea model: the frame around the screens.
 type Model struct {
-	deps    Deps
-	screens []screen
-	tab     int
-	width   int
-	height  int
+	permissions  permissionState
+	technical    bool
+	guide        []string
+	detailOffset int
+	theme        theme
+	motion       motion
+	deps         Deps
+	screens      []screen
+	tab          int
+	width        int
+	height       int
 
 	snap    engine.Snapshot
 	have    bool
@@ -85,16 +99,21 @@ type Model struct {
 	collecting bool // a collect is running; only one is ever in flight
 	again      bool // a refresh was asked for while one was running
 
-	sel      []int // selected row per screen
-	sortIdx  []int // sort mode per screen
-	filter   string
-	editing  bool // typing a filter
-	help     bool
-	expanded map[string]bool // Connections groups that are open
+	sel          []int // selected row per screen
+	sortIdx      []int // sort mode per screen
+	filter       string
+	editing      bool // typing a filter
+	overlay      overlayKind
+	offset       int
+	lastReport   string
+	successTicks int
+	outcome      string
+	expanded     map[string]bool // Connections groups that are open
 
 	msg         string
 	msgStyle    lipgloss.Style
 	confirm     *confirmation
+	pending     []*confirmation
 	dbHintShown bool
 
 	checks map[model.Screen]*checkState // every clean-up screen: Junk, Dev, Disk, Dupes and Apps
@@ -110,6 +129,7 @@ func New(deps Deps) Model {
 	// In the order of model.TabHome to model.TabApps: key 0 opens Home.
 	screens := []screen{homeScreen{}, portsScreen{}, connsScreen{}, memoryScreen{}, junkScreen, devScreen, diskScreen{}, dupesScreen{}, appsScreen{}}
 	return Model{
+		theme:      terminalTheme(),
 		deps:       deps,
 		screens:    screens,
 		sel:        make([]int, len(screens)),
@@ -130,10 +150,11 @@ type (
 	snapshotMsg struct{ snap engine.Snapshot }
 	redrawMsg   struct{}
 	resultMsg   struct {
-		text  string
-		err   bool // shown as an error
-		warn  bool // shown as a warning
-		quiet bool // shown faint, for results that aren't good or bad news
+		quitAccepted string
+		text         string
+		err          bool // shown as an error
+		warn         bool // shown as a warning
+		quiet        bool // shown faint, for results that aren't good or bad news
 	}
 )
 
@@ -144,7 +165,7 @@ func Redraw() tea.Msg { return redrawMsg{} }
 // Init starts the first read, the refresh timer, the Junk, Dev and Apps scans and reading the
 // history. Scans keep their state in pointers, so starting them here on a copy of the Model sticks.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.collect(), m.tick(), m.startLightScans(), m.readHistory())
+	return tea.Batch(m.collect(), m.tick(), m.startLightScans(), m.readHistory(), m.theme.probe())
 }
 
 func (m Model) tick() tea.Cmd {
@@ -175,18 +196,41 @@ func (m *Model) refresh() tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.update(msg)
 	nm := next.(Model)
+	// Follow-up questions must wait until the user finishes the current interaction.
+	if nm.confirm == nil && !nm.editing && nm.overlay == noOverlay && len(nm.pending) > 0 {
+		nm.confirm, nm.pending = nm.pending[0], nm.pending[1:]
+	}
 	if nm.tab == model.TabHome {
 		nm.refreshHome()
-		cmd = tea.Batch(cmd, nm.spin())
 	}
+	cmd = tea.Batch(cmd, nm.spin())
 	return nm, cmd
 }
 
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case permissionCheckMsg:
+		return m.finishPermissionCheck(msg)
+	case privacyOpenedMsg:
+		m.permissions.opening = false
+		m.permissions.feedback = msg.text
+		return m, nil
+	case tea.BackgroundColorMsg, tea.ColorProfileMsg:
+		m.theme.update(msg)
+	case meterFrame:
+		if msg.generation == m.motion.generation && m.motion.remaining > 0 {
+			m.motion.remaining--
+			return m, m.motion.next()
+		}
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case tickMsg:
+		if m.successTicks > 0 {
+			m.successTicks--
+			if m.successTicks == 0 && m.msg == m.lastReport {
+				m.msg = ""
+			}
+		}
 		if m.paused {
 			return m, m.tick()
 		}
@@ -194,6 +238,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(cmd, m.tick())
 	case snapshotMsg:
 		m.collecting = false
+		m.sample(msg.snap)
 		m.snap, m.have = msg.snap, true
 		m.cpuHist = append(m.cpuHist, msg.snap.CPU)
 		if len(m.cpuHist) > cpuKept {
@@ -203,9 +248,13 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.again {
 			m.again = false
 			cmd := m.refresh()
-			return m, cmd
+			return m, tea.Batch(cmd, m.motion.next())
 		}
+		return m, m.motion.next()
 	case resultMsg:
+		if msg.quitAccepted != "" && msg.quitAccepted == m.permissions.automation {
+			m.permissions.automation = ""
+		}
 		switch {
 		case msg.err:
 			m.setMsg(msg.text, danger)
@@ -238,14 +287,51 @@ func (m Model) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case key == "ctrl+c":
 		m.stopBackground()
 		return m, tea.Quit
-	case m.help:
-		m.help = false
+	case m.overlay == permissionOverlay:
+		return m.permissionKey(key)
+	case m.overlay != noOverlay:
+		switch key {
+		case "H":
+			m.overlay, m.offset = helpOverlay, 0
+		case "pgdown":
+			m.offset = min(m.offset+max(1, m.height-frameLines-1), m.maxOffset())
+		case "pgup":
+			m.offset = max(0, m.offset-max(1, m.height-frameLines-1))
+		case "down", "j":
+			m.offset = min(m.offset+1, m.maxOffset())
+		case "up", "k":
+			m.offset = max(0, min(m.offset, m.maxOffset())-1)
+		default:
+			m.overlay = noOverlay
+		}
 		return m, nil
 	case m.confirm != nil:
+		if m.confirm.preview {
+			switch key {
+			case "down", "j":
+				m.move(1)
+			case "up", "k":
+				m.move(-1)
+			}
+		}
 		return m.answer(key)
 	case m.editing:
 		m.editFilter(k)
 		return m, nil
+	}
+	if key == "esc" && m.showOutcome() {
+		m.msg = ""
+		return m, nil
+	}
+	switch key {
+	case "pgdown":
+		m.pageDetails(1)
+		return m, nil
+	case "pgup":
+		m.pageDetails(-1)
+		return m, nil
+	default:
+		m.detailOffset = 0
 	}
 	if o, ok := m.screens[m.tab].(keyOwner); ok && o.ownsKey(&m, key) {
 		return m.screenKey(key)
@@ -287,8 +373,20 @@ func (m Model) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		m.setMsg("Paused. Press p to resume.", warn)
+	case "P":
+		m.openPermissions()
 	case "?":
-		m.help = true
+		m.openGuide()
+	case "t":
+		m.technical = !m.technical
+	case "H":
+		m.overlay, m.offset = helpOverlay, 0
+	case "v":
+		if m.lastReport != "" {
+			m.overlay, m.offset = resultsOverlay, 0
+		} else {
+			m.setMsg("No clean-up results yet.", faint)
+		}
 	default:
 		if len(key) == 1 && key[0] >= '0' && int(key[0]-'0') < len(m.screens) {
 			cmd := m.switchTab(int(key[0] - '0'))
@@ -299,7 +397,7 @@ func (m Model) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// keyOwner is a screen that takes a key the frame would otherwise use, such as k on Dupes.
+// keyOwner is a screen that takes a key the frame would otherwise use, such as j on Home.
 type keyOwner interface {
 	ownsKey(m *Model, key string) bool
 }
@@ -340,7 +438,13 @@ func (m *Model) switchTab(i int) tea.Cmd {
 
 func (m Model) answer(key string) (tea.Model, tea.Cmd) {
 	switch key {
-	case "y", "enter":
+	case "y":
+		if !m.fitsWindow() || !m.have {
+			return m, nil
+		}
+		if _, ok := m.confirmationPanel(); !ok {
+			return m, nil
+		}
 		cmd := m.confirm.yes
 		working := m.confirm.working
 		m.confirm = nil
@@ -424,27 +528,39 @@ func (m *Model) visibleRows() []row {
 
 // View draws the frame and the current screen.
 func (m Model) View() tea.View {
-	v := tea.NewView(m.render())
+	v := tea.NewView(m.theme.paint(m.render()))
 	v.AltScreen = true
 	v.WindowTitle = "soap"
 	return v
 }
 
+func (m Model) fitsWindow() bool {
+	return m.width >= minWidth && m.height >= minHeight
+}
+
 func (m Model) render() string {
-	if m.width < minWidth || m.height < minHeight {
+	if !m.fitsWindow() {
 		return fmt.Sprintf("Make the window at least %d×%d. It's %d×%d now.", minWidth, minHeight, m.width, m.height)
 	}
 	lines := []string{m.statusLine(), m.tabLine()}
-	if d, ok := m.screens[m.tab].(drawer); ok && m.have && !m.help {
-		h := m.height - 4 // the box takes the rules' place
+	rule := faint.Render(strings.Repeat("─", m.width))
+	footer := []string{rule, m.messageLine(), m.keyLine()}
+	if m.confirm != nil {
+		footer, _ = m.confirmationPanel()
+	} else if m.showOutcome() {
+		footer = []string{rule, " " + m.msgStyle.Bold(true).Render(m.outcome), m.messageLine(), m.keyLine()}
+	}
+	if d, ok := m.screens[m.tab].(drawer); ok && m.have && m.overlay == noOverlay {
+		if m.confirm == nil {
+			footer = footer[1:]
+		}
+		h := m.height - len(lines) - len(footer)
 		lines = append(lines, padLines(d.draw(&m, m.width, h), h)...)
 	} else {
-		rule := faint.Render(strings.Repeat("─", m.width))
 		lines = append(lines, rule)
-		lines = append(lines, m.body(m.height-frameLines)...)
-		lines = append(lines, rule)
+		lines = append(lines, m.body(m.height-len(lines)-len(footer))...)
 	}
-	lines = append(lines, m.messageLine(), m.keyLine())
+	lines = append(lines, footer...)
 	for i, l := range lines {
 		lines[i] = ansi.Truncate(l, m.width, "")
 	}
@@ -454,8 +570,9 @@ func (m Model) render() string {
 func (m Model) body(h int) []string {
 	var lines []string
 	switch {
-	case m.help:
-		lines = helpLines()
+	case m.overlay != noOverlay:
+		lines = m.overlayLines()
+		lines = lines[min(m.offset, max(0, len(lines)-h)):]
 	case !m.have:
 		lines = []string{" Reading system data…"}
 	default:
@@ -472,18 +589,69 @@ func (m Model) screenLines(h int) []string {
 	if p := s.problem(&m); p != "" {
 		return []string{" " + danger.Render(oneLine(p)), faint.Render(fmt.Sprintf(" macOS %s. The other screens keep working.", m.deps.MacOS))}
 	}
+	panel := m.panelWidth()
+	m.width -= panel
 	lines := s.preamble(&m)
-	if len(lines) > 0 {
-		lines[0] += faint.Render(m.sortFilterInfo())
+	rows := m.visibleRows()
+	cols := s.columns(m.width)
+	showSort := true
+	if cleanup, ok := s.(cleanupScreen); ok {
+		switch m.checks[cleanup.cleanupID()].mode {
+		case modeList:
+			id := cleanup.cleanupID()
+			cs := m.checks[id]
+			if cs.scanning && len(rows) == 0 && m.filter == "" {
+				return lines
+			}
+			if id == model.ScreenJunk || id == model.ScreenDev || len(cs.ticked) > 0 {
+				if summary := m.selectionSummary(cs, id); summary != "" {
+					lines = append(lines, summary)
+				}
+			}
+		case modePreview, modeCleaning:
+			showSort = false
+			if cs := m.checks[cleanup.cleanupID()]; cs.mode == modePreview && len(cs.queue) > 0 {
+				current := cs.queue[min(m.sel[m.tab], len(cs.queue)-1)]
+				effect := cleanupEffect(current)
+				if current.Set != "" {
+					effect = "Selected copy moves to the Trash. At least one copy must stay."
+				}
+				lines = append(lines, notice(effect, m.width, warn)...)
+			}
+			cols = []column{{"ITEM", 0}, {"SIZE", 11}, {"METHOD", min(36, m.width/3)}}
+		case modeHistory:
+			showSort = false
+			cols = []column{{"WHEN / ITEM", 0}, {"SIZE", 11}, {"STATUS", min(36, m.width/3)}}
+		}
 	}
-	cols := s.columns()
-	ws := widths(cols, m.width)
+	if showSort && len(lines) > 0 {
+		info := m.sortFilterInfo()
+		if ansi.StringWidth(lines[0]+info) <= m.width-12 {
+			lines[0] += faint.Render(info)
+		} else {
+			lines = append(lines, faint.Render(" "+strings.TrimSpace(info)))
+		}
+	}
+	// Reserve space for the header and selectable rows even if several
+	// finders return long diagnostics at once.
+	if len(lines) > h-4 {
+		lines = append(lines[:h-5], faint.Render(fmt.Sprintf(" … %d more lines · enlarge the window", len(lines)-h+5)))
+	}
+	ws := widths(cols, m.width-1)
 	titles := make([]string, len(cols))
 	for i, c := range cols {
 		titles[i] = c.title
 	}
-	lines = append(lines, faint.Render(renderCells(titles, nil, ws, false)))
-	rows := m.visibleRows()
+	if showSort {
+		if idx, arrow := m.sortColumn(); idx >= 0 {
+			label := titles[idx] + " " + arrow
+			if ansi.StringWidth(label) > ws[idx] {
+				label = ansi.Truncate(titles[idx], ws[idx]-1, "") + arrow
+			}
+			titles[idx] = label
+		}
+	}
+	lines = append(lines, faint.Bold(true).Render(renderCells(titles, nil, cols, ws, false)))
 	if len(rows) == 0 {
 		empty := s.empty(&m)
 		if m.filter != "" {
@@ -494,8 +662,26 @@ func (m Model) screenLines(h int) []string {
 	room := max(h-len(lines), 1)
 	sel := min(m.sel[m.tab], len(rows)-1)
 	start := max(0, sel-room+1)
+	if m.confirm != nil && m.confirm.preview {
+		lines[0] += faint.Render(fmt.Sprintf("   %d–%d of %d", start+1, min(start+room, len(rows)), len(rows)))
+	}
+	if showSort {
+		pos := fmt.Sprintf("%d / %d", sel+1, len(rows))
+		if gap := m.width - ansi.StringWidth(lines[0]) - len(pos) - 1; gap >= 2 {
+			lines[0] += strings.Repeat(" ", gap) + faint.Render(pos)
+		} else {
+			lines[0] = fit(lines[0], m.width-len(pos)-2) + " " + faint.Render(pos)
+		}
+	}
 	for i := start; i < len(rows) && i < start+room; i++ {
-		lines = append(lines, rows[i].render(ws, i == sel, m.width))
+		lines = append(lines, rows[i].render(cols, ws, i == sel, m.width))
+	}
+	if panel > 0 {
+		lines = padLines(lines, h)
+		details := m.inspector(rows[sel].item, panel-4, h)
+		for i := range lines {
+			lines[i] = fit(lines[i], m.width) + faint.Render(" │ ") + fit(details[i], panel-4) + " "
+		}
 	}
 	return lines
 }
@@ -510,9 +696,9 @@ func (m Model) sortFilterInfo() string {
 }
 
 func (m Model) statusLine() string {
-	sep := faint.Render("  │  ")
-	parts := []string{accent.Render(" soap")}
-	if m.have {
+	sep := faint.Render(" │ ")
+	parts := []string{accent.Bold(true).Render(" ◈ soap")}
+	if m.have && (m.tab != model.TabHome || m.width < 100 || m.overlay != noOverlay) {
 		s := m.snap
 		parts = append(parts, fmt.Sprintf("CPU %s %3.0f%%", accent.Render(sparkline(m.cpuHist[max(0, len(m.cpuHist)-cpuShown):])), s.CPU))
 		if s.MemoryErr == nil {
@@ -534,10 +720,28 @@ func (m Model) statusLine() string {
 	if m.checks[model.ScreenDupes].scanning {
 		parts = append(parts, faint.Render("finding copies"))
 	}
-	if m.paused {
-		parts = append(parts, warn.Render("paused"))
+	if m.tab == model.TabHome && m.width >= 100 {
+		parts = append(parts, faint.Render("System overview"))
 	}
-	return strings.Join(parts, sep)
+	state := good.Bold(true).Render("● Live") + " " + faint.Render(m.deps.Interval.String())
+	if m.paused {
+		state = warn.Bold(true).Render("Ⅱ paused")
+	}
+	if m.overlay == noOverlay && m.accessIssues().limited() {
+		state = warn.Bold(true).Render("Limited access · [P] Permissions") + "  " + state
+	}
+	if m.technical {
+		state = accent.Bold(true).Render("Technical") + "  " + state
+	}
+	if buildVersion != "" && ansi.StringWidth(buildVersion) <= 16 && m.width >= 100 && ansi.StringWidth(state)+45 < m.width {
+		state += "   " + faint.Render(buildVersion)
+	}
+	// Drop entire low-priority fields before the refresh indicator gets clipped.
+	avail := m.width - ansi.StringWidth(state) - 1
+	for len(parts) > 1 && ansi.StringWidth(strings.Join(parts, sep)) > avail-2 {
+		parts = parts[:len(parts)-1]
+	}
+	return fit(strings.Join(parts, sep), avail) + state
 }
 
 func (m Model) tabLine() string {
@@ -545,14 +749,29 @@ func (m Model) tabLine() string {
 	b.WriteString(" ")
 	for i, s := range m.screens {
 		name := s.name()
-		if sn, ok := s.(shortNamer); ok && m.width < 84 { // the whole line is 83 wide with every full name
-			name = sn.shortName()
+		if m.width < 94 {
+			switch i {
+			case model.TabDev:
+				name = "Dev"
+			case model.TabDupes:
+				name = "Dupes"
+			case model.TabConnections:
+				if m.width < 84 {
+					name = "Net"
+				}
+			}
+		}
+		if i > 0 && m.width >= 100 {
+			b.WriteString(strings.Repeat(" ", min(4, (m.width-93)/8)))
 		}
 		label := fmt.Sprintf(" %d %s ", i, name)
 		if i == m.tab {
+			if m.theme.mode == "mono" {
+				label = "[" + strings.TrimSpace(label) + "]"
+			}
 			b.WriteString(activeTab.Render(label))
 		} else {
-			b.WriteString(label)
+			b.WriteString(faint.Render(fmt.Sprintf(" %d ", i)) + name + " ")
 		}
 	}
 	for i, n := range laterScreens {
@@ -563,65 +782,129 @@ func (m Model) tabLine() string {
 
 func (m Model) messageLine() string {
 	switch {
-	case m.confirm != nil:
-		style := warn
-		if m.confirm.danger {
-			style = danger
-		}
-		return " " + style.Render(m.confirm.text)
+	case m.overlay != noOverlay:
+		return ""
 	case m.editing:
 		return " /" + m.filter + "▏"
+	case m.msg == m.lastReport && ansi.StringWidth(m.msg)+1 > m.width:
+		prefix := " " + accent.Render("v results") + "  "
+		return prefix + m.msgStyle.Render(ansi.Truncate(m.msg, m.width-ansi.StringWidth(prefix), "…"))
+	}
+	if m.msg == "" && m.tab != model.TabHome {
+		return faint.Render(" ? explain    t friendly / technical    P permissions    H keys")
+	}
+	if m.msg == "" && m.tab == model.TabHome && m.have {
+		var safe uint64
+		for _, line := range m.home.view.free {
+			safe += line.Safe
+		}
+		if safe > 0 {
+			return " " + good.Bold(true).Render(model.HumanBytes(safe)+" safe to clean") + faint.Render("  ·  Cleanup + Developer  ·  Enter review  t technical")
+		}
 	}
 	return " " + m.msgStyle.Render(m.msg)
 }
 
+func (m Model) showOutcome() bool {
+	return m.outcome != "" && m.msg == m.lastReport && m.overlay == noOverlay && !m.editing && m.confirm == nil
+}
+
 func (m Model) keyLine() string {
-	if m.confirm != nil {
-		line := " "
-		if m.confirm.detail != "" {
-			line += m.confirm.detail + "  "
-		}
-		return line + accent.Render("[y]") + " yes  " + faint.Render("[n]") + " no"
+	if m.overlay == permissionOverlay {
+		return " j/k move   enter open Settings   r recheck   esc back"
+	}
+	if m.overlay != noOverlay {
+		return " j/k scroll   pgup/pgdn page   H keys   esc close"
+	}
+	if m.editing {
+		return " " + accent.Render("enter") + " apply   " + accent.Render("esc") + " clear   " + accent.Render("⌫") + " delete character"
 	}
 	var parts []string
 	hints := m.screens[m.tab].hints()
 	if mh, ok := m.screens[m.tab].(modalHints); ok {
 		hints = mh.hintsFor(&m)
 	}
-	for _, h := range hints {
-		parts = append(parts, accent.Render(h.key)+" "+faint.Render(h.desc))
+	if m.showOutcome() {
+		hints = []hint{{"v", "results"}, {"esc", "dismiss"}, {"q", "quit"}}
+		if _, ok := m.screens[m.tab].(cleanupScreen); ok {
+			hints = append([]hint{{"h", "history"}}, hints...)
+		}
 	}
-	return " " + strings.Join(parts, "   ")
+	for _, h := range hints {
+		key := h.key
+		if m.width >= 100 {
+			key = "[" + key + "]"
+		}
+		parts = append(parts, accent.Bold(true).Render(key)+" "+faint.Render(h.desc))
+	}
+	if len(parts) > 1 && hints[len(hints)-1].key == "q" {
+		right := parts[len(parts)-1]
+		for _, sep := range []string{"   ", "  ", " "} {
+			left := " " + strings.Join(parts[:len(parts)-1], sep)
+			if gap := m.width - ansi.StringWidth(left+right); gap >= 1 {
+				return left + strings.Repeat(" ", gap) + right
+			}
+		}
+	}
+	for _, sep := range []string{"   ", "  "} {
+		line := " " + strings.Join(parts, sep)
+		if ansi.StringWidth(line) <= m.width {
+			return line
+		}
+	}
+	return " " + strings.Join(parts, " ")
+}
+
+func (m Model) overlayLines() []string {
+	if m.overlay == permissionOverlay {
+		return m.permissionLines()
+	}
+	if m.overlay == resultsOverlay {
+		return append([]string{" " + accent.Render("Last clean-up"), ""}, strings.Split(ansi.Wrap(m.lastReport, max(1, m.width), ""), "\n")...)
+	}
+	if m.overlay == guideOverlay {
+		return m.guideLines()
+	}
+	return helpLines()
+}
+
+func (m Model) maxOffset() int {
+	return max(0, len(m.overlayLines())-max(1, m.height-frameLines))
 }
 
 func helpLines() []string {
 	keys := []hint{
-		{"0-8", "switch screen"},
+		{"0-8", "switch screen"}, {"r", "scan again, on Home scan Cleanup, Developer and Apps again"},
+		{"?", "explain the selected item and its consequences"}, {"P", "permissions and access checks"},
+		{"t", "toggle friendly and technical views"},
+		{"pgup/pgdn", "scroll details in wide windows"},
 		{"j/k ↓/↑", "move"},
 		{"/", "filter rows (esc clears)"},
 		{"s", "change the sort"},
 		{"p", "pause or resume refresh"},
 		{"x / X", "kill or quit the selected row; X forces it"},
-		{"enter", "open the selected line's tab (Home); open an app (Connections)"},
-		{"l", "show loopback connections (Connections)"},
+		{"enter", "open the selected line's tab (Home); expand an app (Network, Memory)"},
+		{"l", "show loopback connections (Network)"},
 		{"g", "group by app or list processes (Memory)"},
-		{"space", "tick or untick (Junk, Dev, Dupes, Apps); mark (Disk)"},
-		{"k / K", "tick every copy but the kept one, in this set or in all (Dupes)"},
-		{"a", "tick the safe items only (Junk, Dev)"},
+		{"space", "select or deselect items, mark files on Disk"},
+		{"d / D", "select all but the keeper in one or all sets (Duplicates)"},
+		{"a", "select safe items only (Cleanup, Developer)"},
 		{"f", "show the selected app or file in Finder (Apps)"},
-		{"c", "clean what's ticked or marked, after a preview"},
+		{"c", "clean what's selected or marked, after a preview"},
 		{"h", "history; u puts a trashed item back"},
-		{"r", "scan or walk again; on Home, scan Junk, Dev and Apps again"},
+		{"v", "view the last clean-up results"},
+		{"y / n", "confirm or cancel; j/k scrolls the preview"},
+
 		{"⌫", "go up a folder; enter opens one (Disk)"},
 		{".", "show or hide hidden files (Disk)"},
-		{"esc", "stop a walk or a scan (Disk, Dupes)"},
+		{"esc", "stop a walk or a scan (Disk, Duplicates)"},
 		{"q", "quit soap"},
 	}
 	lines := []string{" " + accent.Render("Keys"), ""}
 	for _, k := range keys {
 		lines = append(lines, "   "+accent.Render(fit(k.key, 10))+" "+k.desc)
 	}
-	return append(lines, "", faint.Render(" Press any key to close this help."))
+	return lines
 }
 
 func sparkline(vals []float64) string {

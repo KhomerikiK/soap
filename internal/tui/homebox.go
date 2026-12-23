@@ -34,7 +34,7 @@ type homeSel struct {
 
 var spinFrames = []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
 
-// Keys of the lines j and k select besides the findings and the "What you can free" lines.
+// Keys of the lines j and k select besides the findings and the "Reclaimable space" lines.
 const (
 	keyTop     = "panel/top"
 	keyNetwork = "panel/network"
@@ -61,7 +61,7 @@ func drawHome(v homeView, width, height int, sel homeSel) []string {
 			out = append(out, faint.Render("│")+fit(l[i], left)+faint.Render("│")+fit(r[i], right)+faint.Render("│"))
 		}
 	}
-	out = append(out, splitBorder(width, mid, "System", "What you can free", "┬"))
+	out = append(out, splitBorder(width, mid, "System", "Reclaimable space", "┬"))
 	row(systemLines(v.in, left), freeLines(v.free, right, sel))
 	if lay.Extra > 0 {
 		out = append(out, splitBorder(width, mid, "Top memory", "Network", "┼"))
@@ -83,15 +83,15 @@ func topBorder(width int, title, count string) string {
 	} else {
 		used++
 	}
-	return faint.Render("╭─ ") + accent.Render(title) + faint.Render(" "+strings.Repeat("─", max(0, width-used))) + end
+	return faint.Render("╭─ ") + accent.Bold(true).Render(title) + faint.Render(" "+strings.Repeat("─", max(0, width-used))) + end
 }
 
 // splitBorder is a border between two rows, with a title over each column and junction at column mid.
 func splitBorder(width, mid int, left, right, junction string) string {
 	l := "├─ " + left + " "
 	r := "─ " + right + " "
-	return faint.Render("├─ ") + accent.Render(left) + faint.Render(" "+strings.Repeat("─", max(0, mid-ansi.StringWidth(l)))+junction+"─ ") +
-		accent.Render(right) + faint.Render(" "+strings.Repeat("─", max(0, width-mid-2-ansi.StringWidth(r)))+"┤")
+	return faint.Render("├─ ") + accent.Bold(true).Render(left) + faint.Render(" "+strings.Repeat("─", max(0, mid-ansi.StringWidth(l)))+junction+"─ ") +
+		accent.Bold(true).Render(right) + faint.Render(" "+strings.Repeat("─", max(0, width-mid-2-ansi.StringWidth(r)))+"┤")
 }
 
 // renderLine draws a line with its tones.
@@ -132,7 +132,7 @@ func pick(f model.Forms, width int) model.Line {
 // selectFirst draws the first of a panel's lines selected, when its panel is.
 func selectFirst(lines []string, on bool, width int) []string {
 	if on && len(lines) > 0 {
-		lines[0] = selected.Render(fit(ansi.Strip(lines[0]), width))
+		lines[0] = selected.Render(fit("❯"+strings.TrimPrefix(ansi.Strip(lines[0]), " "), width))
 	}
 	return lines
 }
@@ -148,6 +148,9 @@ func attentionLines(v homeView, width, rows int, sel homeSel) []string {
 		tag, tagStyle := f.Hint, faint
 		if f.Hint == "" && f.Tab >= 0 {
 			tag, tagStyle = tabLabel(f.Tab), chip
+			if width >= 96 {
+				tag += " →"
+			}
 		}
 		room := width - 5 - ansi.StringWidth(tag) - 2
 		text := f.Text
@@ -183,7 +186,7 @@ func markStyle(l model.Level) lipgloss.Style {
 
 // tabLabel is a tab's number and name, as the tab line shows them: "5 Dev".
 func tabLabel(tab int) string {
-	return fmt.Sprintf("%d %s", tab, []string{"Home", "Ports", "Connections", "Memory", "Junk", "Dev", "Disk", "Dupes", "Apps"}[tab])
+	return fmt.Sprintf("%d %s", tab, []string{"Home", "Ports", "Network", "Memory", "Cleanup", "Developer", "Disk", "Duplicates", "Apps"}[tab])
 }
 
 // systemLines are the System panel's five lines: CPU, memory (two lines), network and disk.
@@ -211,7 +214,7 @@ func systemLines(in model.HomeInput, width int) []string {
 		mem = label("Mem") + gauge(gaugeWidth, used, pressureStyle(in.Memory.Pressure)) + " " + memText
 		memNote = label("") + renderLine(pick(model.MemoryNote(in.Memory), width-6))
 	}
-	net := label("Net") + good.Render("↓ "+model.HumanRate(in.Net.Rx)) + "   " + accent.Render("↑ "+model.HumanRate(in.Net.Tx))
+	net := label("Net") + plain.Render("↓ "+model.HumanRate(in.Net.Rx)) + "   " + plain.Render("↑ "+model.HumanRate(in.Net.Tx))
 	diskLine := label("Disk") + faint.Render("free space unknown")
 	if in.DiskTotal > 0 {
 		style := good
@@ -244,13 +247,13 @@ func cpuGraph(hist []float64, width int) string {
 	return b.String()
 }
 
-// gauge is a colored ━ part on a faint ─ track, width wide, filled to share (0 to 1).
+// gauge is a colored █ part on a faint ░ track, width wide, filled to share (0 to 1).
 func gauge(width int, share float64, style lipgloss.Style) string {
 	n := max(0, min(width, int(share*float64(width)+0.5)))
-	return style.Render(strings.Repeat("━", n)) + faint.Render(strings.Repeat("─", width-n))
+	return style.Render(strings.Repeat("█", n)) + faint.Render(strings.Repeat("░", width-n))
 }
 
-// freeLines are the "What you can free" lines. Their bars share one scale, the largest size.
+// freeLines are the "Reclaimable space" lines. Their bars share one scale, the largest size.
 func freeLines(lines []model.FreeLine, width int, sel homeSel) []string {
 	var scale uint64
 	longest, shortest := 0, 0
@@ -271,6 +274,9 @@ func freeLines(lines []model.FreeLine, width int, sel homeSel) []string {
 	var out []string
 	for _, l := range lines {
 		num, name, _ := strings.Cut(l.Label, " ")
+		if l.Tab == model.TabJunk {
+			name = "Clean"
+		}
 		line := " " + accent.Render(num) + " " + fit(name, 5) + " "
 		switch {
 		case l.Bar:
@@ -285,7 +291,7 @@ func freeLines(lines []model.FreeLine, width int, sel homeSel) []string {
 			line += renderLine(pick(l.Note, width-9))
 		}
 		if l.Key == sel.cursor {
-			line = selected.Render(fit(ansi.Strip(line), width))
+			line = selected.Render(fit("❯"+strings.TrimPrefix(ansi.Strip(line), " "), width))
 		}
 		out = append(out, line)
 	}
@@ -295,11 +301,11 @@ func freeLines(lines []model.FreeLine, width int, sel homeSel) []string {
 // freeBar is a line's bar: the safe part green, the rest in the accent color, on a faint track.
 func freeBar(l model.FreeLine, scale uint64, width int) string {
 	if scale == 0 {
-		return faint.Render(strings.Repeat("─", width))
+		return faint.Render(strings.Repeat("░", width))
 	}
 	n := max(0, min(width, int(float64(l.Size)/float64(scale)*float64(width)+0.5)))
 	safe := min(n, int(float64(l.Safe)/float64(scale)*float64(width)+0.5))
-	return good.Render(strings.Repeat("━", safe)) + accent.Render(strings.Repeat("━", n-safe)) + faint.Render(strings.Repeat("─", width-n))
+	return good.Render(strings.Repeat("█", safe)) + accent.Render(strings.Repeat("█", n-safe)) + faint.Render(strings.Repeat("░", width-n))
 }
 
 // portLines are the Ports panel's lines: the counts, then the ports of your apps. With two lines
@@ -382,7 +388,7 @@ func networkLines(in model.HomeInput, width, rows int) []string {
 		if len(out) == rows {
 			break
 		}
-		out = append(out, " "+fit(g.App, nameWidth)+" "+good.Render(fit("↓ "+model.HumanRate(g.Rate.Rx), 12))+" "+accent.Render("↑ "+model.HumanRate(g.Rate.Tx)))
+		out = append(out, " "+fit(g.App, nameWidth)+" "+plain.Render(fit("↓ "+model.HumanRate(g.Rate.Rx), 12))+" "+plain.Render("↑ "+model.HumanRate(g.Rate.Tx)))
 	}
 	return padLines(out, rows)
 }

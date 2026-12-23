@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -41,19 +42,20 @@ func (m Model) handleFlow(msg tea.Msg) (tea.Model, tea.Cmd) {
 		force := msg.force
 		return m, tea.ExecProcess(cmd, func(err error) tea.Msg { return sudoResult(label, force, err) })
 	case stillRunningMsg:
-		m.confirm = &confirmation{
+		m.pending = append(m.pending, &confirmation{
 			text:    fmt.Sprintf("%s is still running after 3 seconds. Force kill it?", msg.label),
 			danger:  true,
 			yes:     m.killCmd(msg.target, true, msg.label),
 			working: fmt.Sprintf("Killing %s…", msg.label),
-		}
+		})
 	case automationDeniedMsg:
-		m.confirm = &confirmation{
+		m.permissions.automation = msg.label
+		m.pending = append(m.pending, &confirmation{
 			text:    fmt.Sprintf("macOS blocked the quit request for %s. Send SIGTERM instead?", msg.label),
-			detail:  "To allow quitting apps, see System Settings › Privacy & Security › Automation.",
+			detail:  "Press n, then P to review Automation access.",
 			yes:     m.killCmd(msg.target, false, msg.label),
 			working: fmt.Sprintf("Stopping %s…", msg.label),
-		}
+		})
 	}
 	return m, nil
 }
@@ -132,6 +134,7 @@ func (m *Model) askKill(target model.ProcessID, uid int, force bool, label, owne
 		}
 		c.detail = fmt.Sprintf("It runs as %s, so sudo will ask for your password.", owner)
 	}
+	c.detail = strings.TrimSpace(c.detail + " " + m.identify(target.Name, target.PID).effect)
 	m.confirm = c
 }
 
@@ -177,9 +180,9 @@ func (m *Model) askQuit(t quitTarget, force bool) {
 	}
 	if force {
 		m.confirm = &confirmation{
-			text:    fmt.Sprintf("Force quit %s (pid %d)? Unsaved work is lost.", t.name, t.main.PID),
-			danger:  true,
-			yes:     m.killCmd(t.main, true, t.name),
+			text:   fmt.Sprintf("Force quit %s (pid %d)? Unsaved work is lost.", t.name, t.main.PID),
+			danger: true,
+			detail: m.identify(t.name, t.main.PID).effect, yes: m.killCmd(t.main, true, t.name),
 			working: fmt.Sprintf("Killing %s…", t.name),
 		}
 		return
@@ -187,7 +190,7 @@ func (m *Model) askQuit(t quitTarget, force bool) {
 	act := m.deps.Actions
 	m.confirm = &confirmation{
 		text:    fmt.Sprintf("Quit %s?", t.name),
-		detail:  "It gets a normal quit request, like ⌘Q.",
+		detail:  "It gets a normal quit request, like ⌘Q. " + m.identify(t.name, t.main.PID).effect,
 		working: fmt.Sprintf("Asking %s to quit…", t.name),
 		yes: func() tea.Msg {
 			ctx := context.Background()
@@ -205,7 +208,7 @@ func (m *Model) askQuit(t quitTarget, force bool) {
 			case err != nil:
 				return resultMsg{text: fmt.Sprintf("Couldn't quit %s: %v", t.name, err), err: true}
 			}
-			return resultMsg{text: fmt.Sprintf("Asked %s to quit.", t.name)}
+			return resultMsg{quitAccepted: t.name, text: fmt.Sprintf("Asked %s to quit.", t.name)}
 		},
 	}
 }

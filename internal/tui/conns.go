@@ -16,12 +16,10 @@ import (
 
 type connsScreen struct{}
 
-func (connsScreen) name() string { return "Connections" }
+func (connsScreen) name() string { return "Network" }
 
-func (connsScreen) shortName() string { return "Conns" }
-
-func (connsScreen) columns() []column {
-	return []column{{"APP", 28}, {"CONNS", 6}, {"↓", 11}, {"↑", 11}, {"", 0}}
+func (connsScreen) columns(width int) []column {
+	return []column{{"APP", 0}, {"CONNS", 6}, {"DOWN", 11}, {"UP", 11}, {"ACTIVITY", meterWidth(width)}, {"", 4}}
 }
 
 func (connsScreen) sortModes() []string { return []string{"download", "upload", "connections", "name"} }
@@ -44,7 +42,7 @@ func (connsScreen) preamble(m *Model) []string {
 	for _, g := range m.snap.Groups {
 		total += len(g.Conns)
 	}
-	line := " " + accent.Render("Connections") + faint.Render(fmt.Sprintf("  %d across %d apps", total, len(m.snap.Groups)))
+	line := " " + accent.Bold(true).Render("Network") + faint.Render(fmt.Sprintf("  %d across %d apps", total, len(m.snap.Groups)))
 	if m.opt.Loopback {
 		line += faint.Render("  including loopback")
 	}
@@ -69,6 +67,7 @@ func (connsScreen) rows(m *Model) []row {
 	case 3:
 		sort.SliceStable(groups, func(i, j int) bool { return strings.ToLower(groups[i].App) < strings.ToLower(groups[j].App) })
 	}
+	peak := peakTraffic(groups)
 	var rows []row
 	for _, g := range groups {
 		open := m.expanded[groupID(g)]
@@ -82,8 +81,8 @@ func (connsScreen) rows(m *Model) []row {
 			mark = "new"
 		}
 		rows = append(rows, row{
-			cells:  []string{arrow + g.App, strconv.Itoa(len(g.Conns)), model.HumanRate(g.Rate.Rx), model.HumanRate(g.Rate.Tx), mark},
-			styles: []lipgloss.Style{plain, plain, accent, plain, warn},
+			cells:  []string{arrow + m.displayName(g.App, g.Main), strconv.Itoa(len(g.Conns)), model.HumanRate(g.Rate.Rx), model.HumanRate(g.Rate.Tx), meter(m.motion.traffic(g, peak), 1, meterWidth(m.width)), mark},
+			styles: []lipgloss.Style{bold, faint, plain, plain, accent, accent},
 			match:  match,
 			item:   g,
 		})
@@ -91,7 +90,11 @@ func (connsScreen) rows(m *Model) []row {
 			continue
 		}
 		for _, c := range g.Conns {
-			rows = append(rows, row{text: m.connText(c), textStyle: faint, match: match, item: g})
+			line := m.connText(c)
+			if m.technical {
+				line = fmt.Sprintf("  PID %d · %s · %s · %s", c.PID, c.Proto, c.Remote, c.State)
+			}
+			rows = append(rows, row{text: line, textStyle: faint, match: match, item: g})
 		}
 	}
 	return rows
@@ -132,7 +135,7 @@ func (m *Model) connText(c model.Conn) string {
 // groupText is what the filter searches for an app: its name and every remote address and
 // hostname.
 func (m *Model) groupText(g model.ConnGroup) string {
-	parts := []string{g.App}
+	parts := []string{g.App, g.Main.Name, m.identify(g.App, g.Main.PID).name}
 	for _, c := range g.Conns {
 		parts = append(parts, c.Remote.String(), m.hostname(c.Remote.Addr()))
 	}

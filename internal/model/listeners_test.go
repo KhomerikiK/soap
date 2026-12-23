@@ -182,3 +182,14 @@ func TestBuildListenersMarksMacOSProcesses(t *testing.T) {
 		t.Errorf("System = %v; only ControlCenter ships with macOS, and a process ps didn't see isn't known to", system)
 	}
 }
+
+func TestListenerProjectFromLocalExecutable(t *testing.T) {
+	s := Socket{Proto: "tcp4", PID: 22, State: "LISTEN", Local: netip.MustParseAddrPort("127.0.0.1:3000")}
+	ps := map[int]Process{22: proc(22, 501, "node", "/usr/bin/node")}
+	for args, want := range map[string]string{"node /src/demo/node_modules/.bin/next dev": "demo", "node server.js": "", "node server.js --config /src/unrelated/node_modules/pkg/config.json": ""} {
+		l := BuildListeners([]Socket{s}, ps, nil, map[int]string{22: args})[0]
+		if l.Project != want {
+			t.Errorf("%s: got %q", args, l.Project)
+		}
+	}
+}

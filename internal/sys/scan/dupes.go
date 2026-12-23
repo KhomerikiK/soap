@@ -311,12 +311,14 @@ func (d *dupeScan) progress(status string) {
 
 func (d *dupeScan) notes() []model.Note {
 	var notes []model.Note
-	note := func(text string) { notes = append(notes, model.Note{Screen: model.ScreenDupes, Text: text}) }
+	note := func(text string) {
+		notes = append(notes, model.Note{Screen: model.ScreenDupes, Text: text, Access: model.AccessSkipped})
+	}
 	switch {
 	case d.skipped == 1:
-		note("1 folder couldn't be read, so it was skipped. Give your terminal Full Disk Access to include it.")
+		note("1 folder couldn't be read, so it was skipped.")
 	case d.skipped > 1:
-		note(fmt.Sprintf("%d folders couldn't be read, so they were skipped. Give your terminal Full Disk Access to include them.", d.skipped))
+		note(fmt.Sprintf("%d folders couldn't be read, so they were skipped.", d.skipped))
 	}
 	switch {
 	case d.unreadable == 1:

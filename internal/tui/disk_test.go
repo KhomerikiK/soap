@@ -110,10 +110,10 @@ func TestDiskOpensFoldersAndGoesUp(t *testing.T) {
 	h := openDisk(t, &fakeDisk{}, nil)
 	h.pump(h.press("enter")) // Projects is the largest, so it's first
 	s := h.screen()
-	if !strings.Contains(s, "Disk · ~/Projects") || !strings.Contains(s, "app/") || !strings.Contains(s, "notes.txt") {
+	if !strings.Contains(s, "Disk · ~ › Projects") || !strings.Contains(s, "app/") || !strings.Contains(s, "notes.txt") {
 		t.Fatalf("Projects isn't open:\n%s", s)
 	}
-	if !strings.Contains(s, "Disk · ~/Projects   8.0 GB") {
+	if !strings.Contains(s, "Disk · ~ › Projects   8.0 GB") {
 		t.Errorf("the header shows the open folder and its size:\n%s", s)
 	}
 	h.pump(h.press("j", "j", "backspace"))
@@ -339,6 +339,7 @@ func TestDiskTabExplainsAWalkBlockedByACleanUp(t *testing.T) {
 
 func TestDiskHintsFitEightyColumnsDuringAWalk(t *testing.T) {
 	h := newHarness(t, portsSnapshot(), (&fakeDisk{block: make(chan struct{})}).deps)
+	h.send(tea.WindowSizeMsg{Width: 80, Height: 20})
 	h.press("6")
 	line := h.m.keyLine()
 	if w := ansi.StringWidth(line); w > 80 {
@@ -358,7 +359,7 @@ func TestDiskGoingUpSelectsTheFolderYouLeftEvenWhenItIsNotFirst(t *testing.T) {
 		}
 	}
 	h.pump(h.press("enter"))
-	if !strings.Contains(h.screen(), "Disk · ~/Documents") {
+	if !strings.Contains(h.screen(), "Disk · ~ › Documents") {
 		t.Fatalf("Documents isn't open:\n%s", h.screen())
 	}
 	h.pump(h.press("backspace"))
@@ -423,8 +424,8 @@ func TestDiskMarksICloudRowsAndWarnsInThePreview(t *testing.T) {
 
 func TestDiskUnreadableNoteSaysItForOneFolder(t *testing.T) {
 	for n, want := range map[int]string{
-		1: "1 folder couldn't be read, so sizes with ≥ are at least what's shown. To see it, give",
-		2: "2 folders couldn't be read, so sizes with ≥ are at least what's shown. To see them, give",
+		1: "1 folder couldn't be read, so sizes with ≥ are at least what's shown.",
+		2: "2 folders couldn't be read, so sizes with ≥ are at least what's shown.",
 	} {
 		h := newHarness(t, portsSnapshot(), (&fakeCleanup{}).deps, (&fakeDisk{}).deps, func(d *Deps) {
 			d.Walk = func(_ context.Context, tree *model.DiskTree) {

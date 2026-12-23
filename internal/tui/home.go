@@ -61,16 +61,16 @@ func (m *Model) readHistory() tea.Cmd {
 // user. It draws its own box and changes nothing.
 type homeScreen struct{}
 
-func (homeScreen) name() string             { return "Home" }
-func (homeScreen) columns() []column        { return nil }
-func (homeScreen) sortModes() []string      { return []string{"none"} }
-func (homeScreen) problem(*Model) string    { return "" }
-func (homeScreen) preamble(*Model) []string { return nil }
-func (homeScreen) rows(*Model) []row        { return nil }
-func (homeScreen) empty(*Model) string      { return "" }
+func (homeScreen) name() string               { return "Home" }
+func (homeScreen) columns(width int) []column { return nil }
+func (homeScreen) sortModes() []string        { return []string{"none"} }
+func (homeScreen) problem(*Model) string      { return "" }
+func (homeScreen) preamble(*Model) []string   { return nil }
+func (homeScreen) rows(*Model) []row          { return nil }
+func (homeScreen) empty(*Model) string        { return "" }
 
 func (homeScreen) hints() []hint {
-	return []hint{{"j/k", "move"}, {"enter", "open"}, {"r", "scan again"}, {"p", "pause"}, {"?", "help"}, {"q", "quit"}}
+	return []hint{{"j/k", "move"}, {"enter", "open"}, {"r", "scan again"}, {"p", "pause"}, {"?", "explain"}, {"P", "permissions"}, {"H", "keys"}, {"q", "quit"}}
 }
 
 // ownsKey takes the keys Home handles itself from the frame. The filter, the sort and esc do
@@ -92,7 +92,11 @@ func (homeScreen) onShow(m *Model) tea.Cmd {
 
 func (homeScreen) draw(m *Model, width, height int) []string {
 	hs := m.home
-	return drawHome(hs.view, width, height, homeSel{cursor: hs.cursor, start: hs.start, frame: hs.frame})
+	sel := homeSel{cursor: hs.cursor, start: hs.start, frame: hs.frame}
+	if width >= 100 && height >= 16 {
+		return m.dashboard(width, height, sel)
+	}
+	return drawHome(hs.view, width, height, sel)
 }
 
 // refreshHome builds what Home shows from the other tabs' state, and keeps the cursor on its line.
@@ -114,11 +118,14 @@ func (m *Model) refreshHome() {
 		cur = i
 	}
 	rows := model.HomeRows(m.height-4, len(hs.view.findings)).Attention
+	if m.width >= 100 {
+		rows = dashboardFindings(m.height-4, len(hs.view.findings))
+	}
 	hs.start = model.AttentionStart(hs.start, cur, rows, len(hs.view.findings))
 }
 
-// homeKeys are the lines j and k move through, in order: the findings, the five "What you can
-// free" lines, Top memory and Network when the window has room for them, then Ports and History.
+// homeKeys are the lines j and k move through, in order: the findings, the five "Reclaimable
+// space" lines, Top memory and Network when the window has room for them, then Ports and History.
 func (m *Model) homeKeys() []string {
 	var keys []string
 	for _, f := range m.home.view.findings {
@@ -127,7 +134,7 @@ func (m *Model) homeKeys() []string {
 	for _, l := range m.home.view.free {
 		keys = append(keys, l.Key)
 	}
-	if model.HomeRows(m.height-4, len(m.home.view.findings)).Extra > 0 {
+	if m.width >= 100 || model.HomeRows(m.height-4, len(m.home.view.findings)).Extra > 0 {
 		keys = append(keys, keyTop, keyNetwork)
 	}
 	return append(keys, keyPorts, keyHistory)
@@ -137,6 +144,18 @@ func (m *Model) homeKeys() []string {
 // that tabs 4, 5, 7 and 8 show, so Home's numbers are theirs.
 func (m *Model) homeInput() model.HomeInput {
 	s := m.snap
+	s.Apps = m.memoryApps()
+	for i, a := range s.Apps {
+		s.Apps[i].Name = m.displayName(a.Name, a.Main)
+	}
+	s.Groups = slices.Clone(s.Groups)
+	for i, g := range s.Groups {
+		s.Groups[i].App = m.displayName(g.App, g.Main)
+	}
+	s.Listeners = slices.Clone(s.Listeners)
+	for i, l := range s.Listeners {
+		s.Listeners[i].Process = m.displayName(l.Process, l.ID)
+	}
 	in := model.HomeInput{
 		CPU: s.CPU, CPUHistory: m.cpuHist, Memory: s.Memory, MemoryErr: s.MemoryErr, Top: s.Apps, ProcessErr: s.ProcessErr,
 		Listeners: s.Listeners, Groups: s.Groups, SocketErr: s.SocketErr, Net: s.Net, DiskFree: s.DiskFree, DiskTotal: s.DiskTotal,
@@ -200,6 +219,11 @@ func (m *Model) homeKey(key string) tea.Cmd {
 
 // homeEnter opens the tab that acts on the selected line.
 func (m *Model) homeEnter(key string) tea.Cmd {
+	if key == "info/fda" {
+		m.openPermissions()
+		m.permissions.row = fullDisk
+		return nil
+	}
 	for _, f := range m.home.view.findings {
 		if f.Key == key {
 			return m.jump(f.Tab, f.Group, f.Port)
@@ -252,7 +276,7 @@ func (m *Model) homeRescan() tea.Cmd {
 	case m.deps.Scan == nil:
 		return nil
 	}
-	m.setMsg("Scanning Junk, Dev and Apps again…", faint)
+	m.setMsg("Scanning Cleanup, Developer and Apps again…", faint)
 	return m.startLightScans()
 }
 
@@ -261,7 +285,7 @@ type spinMsg struct{}
 
 const spinEvery = 120 * time.Millisecond
 
-// homeBusy reports whether a scan, the Disk walk or the Dupes scan runs, which Home shows with the
+// homeBusy reports whether a scan, the Disk walk or the Duplicates scan runs, which Home shows with the
 // spinner.
 func (m *Model) homeBusy() bool {
 	if m.disk.walking {
@@ -275,11 +299,18 @@ func (m *Model) homeBusy() bool {
 	return false
 }
 
-// spin starts the spinner's next tick while Home is open and something runs. Otherwise Home
-// redraws only with the snapshots.
+// Only animate work visible on the current screen. Share one timer across tabs.
 func (m *Model) spin() tea.Cmd {
 	hs := m.home
-	if hs.spinning || m.tab != model.TabHome || !m.homeBusy() {
+	if hs.spinning || m.overlay != noOverlay || m.confirm != nil {
+		return nil
+	}
+	busy := m.tab == model.TabHome && m.homeBusy()
+	if screen, ok := m.screens[m.tab].(cleanupScreen); ok {
+		cs := m.checks[screen.cleanupID()]
+		busy = cs.mode == modeList && (cs.scanning || (m.tab == model.TabDisk && m.disk.walking))
+	}
+	if !busy {
 		return nil
 	}
 	hs.spinning = true

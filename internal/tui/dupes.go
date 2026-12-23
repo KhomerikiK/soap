@@ -13,34 +13,31 @@ import (
 )
 
 // dupesScreen lists sets of identical files, one group per set, on part 2's checklist state.
-// Nothing is ticked until the user asks.
+// Nothing is selected until the user asks.
 type dupesScreen struct{}
 
 // setRef is the set behind a set's row.
 type setRef struct{ set model.DupeSet }
 
-func (dupesScreen) name() string            { return "Dupes" }
+func (dupesScreen) name() string            { return "Duplicates" }
 func (dupesScreen) cleanupID() model.Screen { return model.ScreenDupes }
-func (dupesScreen) columns() []column       { return []column{{"COPY", 56}, {"", 0}} }
-func (dupesScreen) sortModes() []string     { return []string{"frees", "name"} }
-func (dupesScreen) hints() []hint           { return nil }
-func (dupesScreen) problem(*Model) string   { return "" }
-
-// ownsKey takes k from the frame in the list, where it ticks a set instead of moving up.
-func (dupesScreen) ownsKey(m *Model, key string) bool {
-	return key == "k" && m.checks[model.ScreenDupes].mode == modeList
+func (dupesScreen) columns(width int) []column {
+	return []column{{"COPY", min(56, width*46/100)}, {"DETAIL", 0}}
 }
+func (dupesScreen) sortModes() []string   { return []string{"recoverable", "name"} }
+func (dupesScreen) hints() []hint         { return nil }
+func (dupesScreen) problem(*Model) string { return "" }
 
 func (dupesScreen) hintsFor(m *Model) []hint {
 	cs := m.checks[model.ScreenDupes]
 	if hints, ok := flowHints(cs); ok {
 		return hints
 	}
-	hints := []hint{{"↑/↓", "move"}, {"space", "tick"}, {"k", "all but kept"}, {"K", "every set"}, {"enter", "open"}, {"c", "move to Trash"}, {"h", "history"}, {"r", "scan again"}}
+	scan := hint{"r", "rescan"}
 	if cs.scanning {
-		hints = append(hints, hint{"esc", "stop"})
+		scan = hint{"esc", "stop"}
 	}
-	return hints
+	return []hint{{"j/k", "move"}, {"space", "select"}, {"d", "set"}, {"D", "all"}, {"enter", "open"}, {"c", "trash"}, {"h", "history"}, scan, {"q", "quit"}}
 }
 
 func (dupesScreen) onShow(m *Model) tea.Cmd {
@@ -94,16 +91,16 @@ func (dupesScreen) preamble(m *Model) []string {
 	if len(sets) != 1 {
 		count = fmt.Sprintf("%d sets", len(sets))
 	}
-	lines := []string{" " + accent.Render("Dupes") + faint.Render(fmt.Sprintf("  %s · frees up to %s · ticked copies free %s", count, model.HumanBytes(frees), model.HumanBytes(ticked)))}
+	lines := []string{" " + accent.Bold(true).Render("Duplicates") + faint.Render(fmt.Sprintf("  %s · recoverable up to %s · selected %s", count, model.HumanBytes(frees), model.HumanBytes(ticked)))}
 	if cs.scanning {
 		progress := cs.progress
 		if progress == "" {
 			progress = "Looking for copies…"
 		}
-		lines = append(lines, faint.Render(" "+progress))
+		lines = append(lines, m.scanProgress(cs, progress))
 	}
 	for _, n := range cs.screenNotes() {
-		lines = append(lines, " "+warn.Render(oneLine(n)))
+		lines = append(lines, notice(n, m.width, warn)...)
 	}
 	groups := make([]string, 0, len(cs.errs))
 	for g := range cs.errs {
@@ -111,7 +108,7 @@ func (dupesScreen) preamble(m *Model) []string {
 	}
 	slices.Sort(groups)
 	for _, g := range groups {
-		lines = append(lines, " "+danger.Render(oneLine("Couldn't check "+g+": "+cs.errs[g])))
+		lines = append(lines, notice("Couldn't check "+g+": "+cs.errs[g], m.width, danger)...)
 	}
 	return lines
 }
@@ -136,28 +133,44 @@ func (dupesScreen) rows(m *Model) []row {
 		if cs.closed[set.ID] {
 			arrow = "▸"
 		}
-		info := fmt.Sprintf("%d copies · %s each · frees up to %s", len(set.Items), model.HumanBytes(set.Size), model.HumanBytes(set.Frees))
-		if ticked > 0 {
-			info += fmt.Sprintf(" · %d ticked", ticked)
+		info := fmt.Sprintf("%d copies · %s each · recoverable up to %s", len(set.Items), model.HumanBytes(set.Size), model.HumanBytes(set.Frees))
+		if m.width < 100 {
+			info = fmt.Sprintf("%d × %s · recoverable up to %s", len(set.Items), model.HumanBytes(set.Size), model.HumanBytes(set.Frees))
 		}
-		rows = append(rows, row{cells: []string{arrow + " " + set.Name, info}, styles: []lipgloss.Style{plain, faint}, match: match, item: setRef{set}})
+		if ticked > 0 {
+			info += fmt.Sprintf(" · %d selected", ticked)
+		}
+		rows = append(rows, row{cells: []string{arrow + " " + set.Name, info}, styles: []lipgloss.Style{accent.Bold(true), bold}, match: match, item: setRef{set}})
 		if cs.closed[set.ID] {
 			continue
 		}
-		for _, it := range set.Items {
-			box, keep := "[ ]", "    "
+		for i, it := range set.Items {
+			guide := "  ├ "
+			if i == len(set.Items)-1 {
+				guide = "  ╰ "
+			}
+			box, keep := "[ ]", "      "
+			style := plain
 			if cs.ticked[it.ID] {
 				box = "[x]"
 			}
 			if it.Keep {
-				keep = "keep"
+				keep = "[KEEP]"
+				style = good.Bold(true)
+				if cs.ticked[it.ID] {
+					keep = "[MOVE]"
+					style = warn
+				}
 			}
 			where := place(m.deps.Home, filepath.Dir(it.Paths[0]))
 			if base := filepath.Base(it.Paths[0]); base != set.Name {
 				where += "/" + base
 			}
-			rows = append(rows, row{cells: []string{"    " + box + " " + keep + "  " + where, it.Detail},
-				styles: []lipgloss.Style{plain, faint}, match: match, item: it})
+			if m.technical {
+				where = it.Paths[0]
+			}
+			rows = append(rows, row{cells: []string{guide + box + " " + keep + "  " + where, it.Detail},
+				styles: []lipgloss.Style{style, faint}, match: match, item: it})
 		}
 	}
 	return rows
@@ -192,17 +205,17 @@ func (dupesScreen) key(m *Model, key string, r *row) (tea.Cmd, bool) {
 		case set != nil:
 			tickSet(cs, *set, !anyTicked(cs, *set))
 		}
-	case "k":
+	case "d":
 		if set != nil {
 			tickSet(cs, *set, true)
-			m.setMsg("Ticked every copy of "+set.Name+" but the kept one.", faint)
+			m.setMsg("Selected every copy of "+set.Name+" but the kept one.", faint)
 		}
-	case "K":
+	case "D":
 		sets := model.DupeSets(cs.list(), false)
 		for _, one := range sets {
 			tickSet(cs, one, true)
 		}
-		m.setMsg(fmt.Sprintf("Ticked every copy but the kept one, in %d sets.", len(sets)), faint)
+		m.setMsg(fmt.Sprintf("Selected every copy but the kept one, in %d sets.", len(sets)), faint)
 	case "enter":
 		if set != nil && copyItem == nil {
 			cs.closed[set.ID] = !cs.closed[set.ID]

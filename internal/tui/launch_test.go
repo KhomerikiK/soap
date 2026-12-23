@@ -28,7 +28,7 @@ func TestInitStartsTheLightScansAndReadsTheHistory(t *testing.T) {
 		t.Error("Init must not start the Disk walk")
 	}
 	if cs := h.m.checks[model.ScreenDupes]; cs.started || slices.Contains(fc.screens, model.ScreenDupes) {
-		t.Error("Init must not start the Dupes scan")
+		t.Error("Init must not start the Duplicates scan")
 	}
 	if cs := h.m.checks[model.ScreenJunk]; cs.scanning || len(cs.items) != 4 {
 		t.Errorf("Junk's scan ran: scanning %v, %d items", cs.scanning, len(cs.items))

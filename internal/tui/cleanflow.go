@@ -83,6 +83,9 @@ func (m Model) handleChecklist(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		cs := m.checks[msg.screen]
+		if cs.mode == modePreview || cs.mode == modeCleaning {
+			return m, nil, true // A delayed history read must not replace the queue.
+		}
 		cs.history, cs.mode = msg.entries, modeHistory
 		m.resetSelectionOf(msg.screen)
 		return m, nil, true
@@ -280,7 +283,7 @@ func (m Model) onCleanEvent(msg cleanEventMsg) (tea.Model, tea.Cmd, bool) {
 func (m *Model) cleanSummary(cs *checkState, err error) {
 	failedRun := err != nil && !errors.Is(err, context.Canceled)
 	var failed, skipped, partial []string
-	trashed := 0
+	trashed, cleaned := 0, 0
 	for _, it := range cs.queue {
 		r, ok := cs.status[it.ID]
 		if !ok {
@@ -294,6 +297,7 @@ func (m *Model) cleanSummary(cs *checkState, err error) {
 		case "partial":
 			partial = append(partial, it.Name+" ("+r.Message+")")
 		case "done":
+			cleaned++
 			if it.Method == model.MethodTrash {
 				trashed++
 			}
@@ -324,6 +328,14 @@ func (m *Model) cleanSummary(cs *checkState, err error) {
 		style = danger
 	}
 	m.setMsg(text, style)
+	m.lastReport = m.msg
+	m.successTicks = 2
+	title := "✓ Clean-up complete"
+	if len(failed)+len(partial)+len(skipped) > 0 || err != nil {
+		m.successTicks = 0
+		title = "Clean-up results"
+	}
+	m.outcome = fmt.Sprintf("%s   ·   %d cleaned   ·   %d failed", title, cleaned, len(failed))
 }
 
 func (m *Model) openHistory(s model.Screen) tea.Cmd {

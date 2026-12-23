@@ -33,15 +33,15 @@ func (r row) search() string {
 	return strings.Join(r.cells, " ")
 }
 
-func (r row) render(ws []int, isSelected bool, width int) string {
+func (r row) render(cols []column, ws []int, isSelected bool, width int) string {
 	if r.text != "" {
-		line := fit(" "+r.text, width)
+		line := fit("  "+r.text, width)
 		if isSelected {
-			return selected.Render(line)
+			return selected.Render("❯" + line[1:])
 		}
 		return r.textStyle.Render(line)
 	}
-	return renderCells(r.cells, r.styles, ws, isSelected)
+	return renderCells(r.cells, r.styles, cols, ws, isSelected)
 }
 
 // widths gives every column its width; flexible columns share what's left of total.
@@ -78,7 +78,7 @@ func fit(s string, w int) string {
 	return s
 }
 
-func renderCells(cells []string, styles []lipgloss.Style, ws []int, isSelected bool) string {
+func renderCells(cells []string, styles []lipgloss.Style, cols []column, ws []int, isSelected bool) string {
 	parts := make([]string, len(cells))
 	for i, c := range cells {
 		w := 0
@@ -86,13 +86,39 @@ func renderCells(cells []string, styles []lipgloss.Style, ws []int, isSelected b
 			w = ws[i]
 		}
 		parts[i] = fit(c, w)
+		if i < len(cols) {
+			switch cols[i].title {
+			case "SIZE", "PID", "MEMORY", "CPU", "CONNS", "DOWN", "UP":
+				if pad := w - ansi.StringWidth(c); pad > 0 {
+					parts[i] = strings.Repeat(" ", pad) + c
+				}
+			}
+		}
 		if !isSelected && i < len(styles) {
 			parts[i] = styles[i].Render(parts[i])
+			if i == 0 {
+				parts[i] = strings.Replace(parts[i], "[x]", good.Bold(true).Render("[x]"), 1)
+				parts[i] = strings.Replace(parts[i], "[-]", warn.Render("[-]"), 1)
+			}
 		}
 	}
-	line := " " + strings.Join(parts, " ")
+	line := "  " + strings.Join(parts, " ")
 	if isSelected {
-		return selected.Render(line)
+		return selected.Render("❯" + line[1:])
 	}
 	return line
+}
+
+// Keep enough room for names and details on narrow terminals.
+func meterWidth(width int) int { return min(24, max(10, width/6)) }
+
+func meter(value, total float64, width int) string {
+	n := 0
+	if total > 0 && value > 0 {
+		n = min(width, int(value/total*float64(width)+0.5))
+		if width > 0 && n == 0 {
+			return "▏" + strings.Repeat("░", width-1)
+		}
+	}
+	return strings.Repeat("█", n) + strings.Repeat("░", width-n)
 }

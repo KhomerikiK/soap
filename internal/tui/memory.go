@@ -2,8 +2,8 @@ package tui
 
 import (
 	"fmt"
-	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -18,14 +18,14 @@ type memoryScreen struct{}
 
 func (memoryScreen) name() string { return "Memory" }
 
-func (memoryScreen) columns() []column {
-	return []column{{"APP", 34}, {"", 14}, {"MEMORY", 10}, {"CPU", 0}}
+func (memoryScreen) columns(width int) []column {
+	return []column{{"APP", 0}, {"", 13}, {"MEMORY", 10}, {"RAM SHARE", meterWidth(width)}, {"CPU", 9}}
 }
 
 func (memoryScreen) sortModes() []string { return []string{"memory", "cpu", "name"} }
 
 func (memoryScreen) hints() []hint {
-	return []hint{{"j/k", "move"}, {"x", "quit app"}, {"X", "force quit"}, {"g", "group"}, {"/", "filter"}, {"s", "sort"}, {"q", "quit"}}
+	return []hint{{"j/k", "move"}, {"x", "quit app"}, {"X", "force quit"}, {"enter", "open"}, {"g", "group"}, {"/", "filter"}, {"s", "sort"}, {"q", "quit"}}
 }
 
 func (memoryScreen) problem(m *Model) string {
@@ -44,7 +44,7 @@ func (memoryScreen) preamble(m *Model) []string {
 	st := m.snap.Memory
 	filled := 0
 	if st.Total > 0 {
-		filled = min(int(float64(st.Used)/float64(st.Total)*pressureBarWidth+0.5), pressureBarWidth)
+		filled = min(int(m.motion.share()*pressureBarWidth+0.5), pressureBarWidth)
 	}
 	ps := pressureStyle(st.Pressure)
 	bar := ps.Render(strings.Repeat("█", filled)) + faint.Render(strings.Repeat("░", pressureBarWidth-filled))
@@ -52,8 +52,14 @@ func (memoryScreen) preamble(m *Model) []string {
 	if m.opt.RawProcesses {
 		mode = "one row per process"
 	}
+	if m.width < 105 {
+		return []string{
+			" " + accent.Bold(true).Render("Memory pressure") + "  " + bar + "  " + ps.Bold(true).Render(st.Pressure.String()),
+			" " + bold.Render(mode) + faint.Render(fmt.Sprintf(" · used %s of %s · swap %s", model.HumanBytes(st.Used), model.HumanBytes(st.Total), model.HumanBytes(st.SwapUsed))),
+		}
+	}
 	return []string{
-		" " + accent.Render("Memory pressure") + "  " + bar + "  " + ps.Render(st.Pressure.String()),
+		" " + accent.Bold(true).Render("Memory pressure") + "  " + bar + "  " + ps.Bold(true).Render(st.Pressure.String()),
 		faint.Render(fmt.Sprintf(" used %s of %s · cached %s · compressed %s · swap %s · %s",
 			model.HumanBytes(st.Used), model.HumanBytes(st.Total), model.HumanBytes(st.Cached),
 			model.HumanBytes(st.Compressed), model.HumanBytes(st.SwapUsed), mode)),
@@ -61,7 +67,7 @@ func (memoryScreen) preamble(m *Model) []string {
 }
 
 func (memoryScreen) rows(m *Model) []row {
-	apps := slices.Clone(m.snap.Apps)
+	apps := m.memoryApps()
 	switch m.sortIdx[m.tab] {
 	case 1:
 		sort.SliceStable(apps, func(i, j int) bool { return apps[i].CPU > apps[j].CPU })
@@ -69,25 +75,56 @@ func (memoryScreen) rows(m *Model) []row {
 		sort.SliceStable(apps, func(i, j int) bool { return strings.ToLower(apps[i].Name) < strings.ToLower(apps[j].Name) })
 	}
 	rows := make([]row, 0, len(apps))
-	for _, a := range apps {
+	add := func(a model.AppUsage, prefix string) {
 		detail, detailStyle := "", faint
 		switch {
 		case a.System:
-			detail, detailStyle = "system", warn
+			detail, detailStyle = "system", faint
 		case len(a.PIDs) > 1:
 			detail = fmt.Sprintf("%d processes", len(a.PIDs))
 		}
+		searchDetail := detail
+		if m.technical || strings.HasPrefix(prefix, "  ") {
+			detail = "PID " + strconv.Itoa(a.Main.PID)
+		}
 		rows = append(rows, row{
-			cells:  []string{a.Name, detail, model.HumanBytes(a.Memory), fmt.Sprintf("%.1f%%", a.CPU)},
-			styles: []lipgloss.Style{plain, detailStyle, plain, plain},
+			match:  strings.Join([]string{a.Name, a.Main.Name, m.identify(a.Name, a.Main.PID).name, searchDetail, strconv.Itoa(a.Main.PID), a.AppPath, model.HumanBytes(a.Memory)}, " "),
+			cells:  []string{prefix + m.displayName(a.Name, a.Main), detail, model.HumanBytes(a.Memory), meter(float64(a.Memory), float64(m.snap.Memory.Total), meterWidth(m.width)), fmt.Sprintf("%.1f%%", a.CPU)},
+			styles: []lipgloss.Style{bold, detailStyle, plain, accent, plain},
 			item:   a,
 		})
+	}
+	for _, a := range apps {
+		if len(a.PIDs) < 2 || len(m.snap.Processes) == 0 {
+			add(a, "")
+			continue
+		}
+		if !m.expanded[memoryID(a)] {
+			add(a, "▸ ")
+			continue
+		}
+		add(a, "▾ ")
+		children := m.members(a)
+		for i, c := range children {
+			add(c, treeBranch(i, len(children)))
+		}
 	}
 	return rows
 }
 
 func (memoryScreen) key(m *Model, key string, r *row) (tea.Cmd, bool) {
 	switch key {
+	case "enter":
+		if r != nil {
+			a := r.item.(model.AppUsage)
+			if len(m.members(a)) > 0 {
+				key := memoryID(a)
+				m.expanded[key] = !m.expanded[key]
+			} else {
+				m.openGuide()
+			}
+		}
+		return nil, true
 	case "g":
 		m.opt.RawProcesses = !m.opt.RawProcesses
 		m.resetSelection()

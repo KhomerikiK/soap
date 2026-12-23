@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// KeepCopy picks the copy of a set that k and K leave unticked: the copy outside Downloads and
+// KeepCopy picks the copy to keep in a set: the copy outside Downloads and
 // Desktop or, when several are outside, the one made first, then the one with the shortest path.
 // When every copy is in Downloads or Desktop, the same order picks among all of them. It returns
 // an index into copies, or -1 when there are none.

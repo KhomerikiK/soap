@@ -16,87 +16,147 @@ Open soap and press a number key to switch screens.
 |-----|-------------|---------------|
 | `0` | Home        | A dashboard: disk, memory, CPU, network, the things that need attention, and past clean-ups |
 | `1` | Ports       | Listening ports, with the process or Docker container behind each port |
-| `2` | Connections | Network connections, grouped by app, with the owner of each IP address (after `soap update-db`) |
+| `2` | Network | Network connections, grouped by app, with the owner of each IP address (after `soap update-db`) |
 | `3` | Memory      | Memory pressure and the apps that use the most memory |
-| `4` | Junk        | App caches, browser caches, logs and crash reports, the Trash, iOS device backups |
-| `5` | Dev         | Xcode data, simulators, Docker images and build cache, package caches, build folders in old projects |
+| `4` | Cleanup        | App caches, browser caches, logs and crash reports, the Trash, iOS device backups |
+| `5` | Developer         | Xcode data, simulators, Docker images and build cache, package caches, build folders in old projects |
 | `6` | Disk        | A browser of your home folder, largest items first |
-| `7` | Dupes       | Sets of identical files in your own folders, with the copy to keep |
+| `7` | Duplicates       | Sets of identical files in your own folders, with a suggested copy to keep |
 | `8` | Apps        | Your apps, unused apps first, with their leftover files, and the leftovers of apps you removed |
 
-Dev knows these package caches: npm, Yarn, pnpm, Composer, Gradle, CocoaPods, pip, Go and Homebrew.
+Developer knows these package caches: npm, Yarn, pnpm, Composer, Gradle, CocoaPods, pip, Go and Homebrew.
 In your projects it finds `node_modules`, `vendor`, `.venv`, `Pods`, `target`, `.next`, `.nuxt`,
 `.turbo`, `.svelte-kit` and Gradle `build` folders.
 
-## Install
+## Install or update
 
-You need macOS 13 Ventura or later. The app runs on Apple silicon and on Intel Macs.
+Soap runs on macOS 13 Ventura or later on Apple silicon and Intel Macs.
+Choose one method. Both install into `~/.local/bin` without sudo. Run the same
+commands again to update.
 
-1. Download `soap-macos-universal.tar.gz` from the latest release:
-   <https://github.com/KhomerikiK/soap/releases/latest>
+### Latest changes from main
 
-2. Open Terminal and go to your Downloads folder:
-
-   ```bash
-   cd ~/Downloads
-   ```
-
-3. Unpack the file:
-
-   ```bash
-   tar -xzf soap-macos-universal.tar.gz
-   ```
-
-4. Remove the download mark from the app:
-
-   ```bash
-   xattr -d com.apple.quarantine soap
-   ```
-
-   soap isn't notarized by Apple, so macOS blocks a downloaded copy and says it can't verify it.
-   This command removes the "downloaded from the internet" mark from this one file only. If it
-   prints `No such xattr`, the file has no mark, and you can go on.
-
-5. Move soap to a folder on your PATH (macOS asks for your password):
-
-   ```bash
-   sudo mkdir -p /usr/local/bin
-   ```
-
-   ```bash
-   sudo mv soap /usr/local/bin/
-   ```
-
-6. Start it:
-
-   ```bash
-   soap
-   ```
-
-To check the download first, also download `soap-macos-universal.tar.gz.sha256` from the same
-release, and run this in `~/Downloads` before step 3:
+Use this for the newest screens and permission manager. You need Go 1.27.3 or
+later and the Xcode Command Line Tools (`xcode-select --install`).
 
 ```bash
-shasum -a 256 -c soap-macos-universal.tar.gz.sha256
+mkdir -p "$HOME/.local/bin" &&
+  GOBIN="$HOME/.local/bin" CGO_ENABLED=1 go install github.com/KhomerikiK/soap/cmd/soap@main &&
+  "$HOME/.local/bin/soap" --help
 ```
+
+### Latest published release
+
+This downloads the [universal binary](https://github.com/KhomerikiK/soap/releases/latest)
+and verifies its checksum before installation. No Go toolchain is needed.
+Releases may lag behind `main`.
+
+```bash
+(
+  set -e
+  work="$(mktemp -d)"
+  cd "$work"
+  base=https://github.com/KhomerikiK/soap/releases/latest/download
+  archive=soap-macos-universal.tar.gz
+  curl -fsSLO "$base/$archive"
+  curl -fsSLO "$base/$archive.sha256"
+  shasum -a 256 -c "$archive.sha256"
+  tar -xzf "$archive" soap
+  mkdir -p "$HOME/.local/bin"
+  install -m 755 soap "$HOME/.local/bin/soap"
+)
+```
+
+### Start Soap
+
+```bash
+"$HOME/.local/bin/soap"
+```
+
+To run `soap` from any directory, add the following line once to `~/.zshrc`
+and open a new terminal window. Putting this directory first also gives the new
+copy priority over an older installation in `/usr/local/bin`.
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Run `command -v soap` to check which copy your shell uses.
 
 ## Use
 
-`soap` with no arguments opens the terminal UI. Press `?` to see all keys.
+`soap` with no arguments opens the terminal UI. Press `?` to understand the selected item or `H` to see all keys.
 
 | Key | Action |
 |-----|--------|
 | `0`–`8` | Switch screen |
 | `j` `k` or `↓` `↑` | Move |
-| `enter` | Open the selected line (Home), open a folder (Disk) |
-| `space` | Tick or untick an item |
-| `a` | Tick the safe items only (Junk, Dev) |
-| `c` | Clean what's ticked, after a preview |
+| `enter` | Open a finding, folder or group. In Memory, expand an app or inspect an individual process. |
+| `space` | Select or deselect an item |
+| `a` | Select the safe items only (Cleanup, Developer) |
+| `d` / `D` | Select all copies except the kept one in this set / every set (Duplicates) |
+| `c` | Preview all selected items, including those outside the filter |
+| `y` / `n` | Confirm or cancel an action |
+| `v` | View the latest clean-up results |
+| `?` | Explain the selected item, risks and consequences |
+| `H` | Show keyboard shortcuts |
+| `P` | Review permissions and incomplete scans from any screen |
+| `t` | Toggle friendly names and technical information |
+| `g` | Switch between app groups and individual processes in Memory |
+| `Page Up` / `Page Down` | Scroll the selected row's details in a wide window |
 | `h` | Show past clean-ups; `u` puts a trashed item back |
 | `x` / `X` | Stop the selected process; `X` forces it |
 | `/` | Filter rows |
 | `r` | Scan again |
 | `q` | Quit |
+
+Use `j` and `k` or the arrow keys to scroll previews, results and help. Press `esc` to go back.
+
+### Understanding a row
+
+The inspector works offline. Use `?` at any window size and Page Up or Page Down to
+read longer entries. The technical view includes executable names, process IDs,
+full paths or cleanup identifiers where available. Switching views keeps the
+same action targets. Stopping a child process can disrupt the rest of its app.
+
+Soap groups a virtual machine with an app when its parent process belongs to that
+app bundle and runs as the same user. If macOS hides the relationship, Soap shows
+**Virtual machine**. A local web address is a suggestion based on the listening
+port. Soap does not probe the service. Node.js project labels come from local
+`node_modules` entry scripts.
+
+Apps uses an App Store receipt to identify Mac App Store installations. Other
+sources are shown as unknown. Duplicates suggests a keeper based on location,
+creation date and path length. Identical contents alone cannot prove which copy
+came first.
+
+### Layout and colors
+
+Soap fits an 80×20 terminal. At 100 columns Home shows CPU, memory, storage and network
+cards. At 130 columns the other screens show details for the selected row. At 160 columns
+Home adds a list of network activity by app. Cleanup previews use the full width.
+
+Soap uses the terminal background to choose a light or dark palette. If true color or
+background detection is unavailable, it uses the terminal's own colors. The default
+background stays transparent. Set `SOAP_THEME` to `auto`, `dark`, `light`, `native` or `mono`
+to choose a theme. A nonempty `NO_COLOR` overrides the theme and disables color.
+
+```sh
+SOAP_THEME=light soap
+SOAP_THEME=native soap
+```
+
+### Reading the meters
+
+The status line shows the refresh interval or whether live updates are paused.
+
+- Network compares each app's combined download and upload rate with the busiest app.
+- Memory shows each app's share of physical RAM. Disk shows each item's share of its folder.
+- Cleanup and Developer compare each category with the total found on that screen. Home highlights
+  the portion marked safe to clean in green.
+- During a scan, a spinner shows activity. A progress bar appears when the total is known.
+
+### Command line
 
 Each subcommand prints the same data as a screen, for scripts. Most of them take `--json`.
 
@@ -109,7 +169,7 @@ soap dev                developer junk soap can clean
 soap disk [path]        the largest items in a folder (your home folder by default)
 soap dupes              sets of identical files
 soap apps               apps, unused first, with their leftovers
-soap clean --safe       clean what the UI ticks by default
+soap clean --safe       clean what the UI selects by default
 soap clean <id>...      clean items by their IDs (from junk, dev, disk, dupes or apps)
 soap clean --dry-run    show what would be cleaned, and stop
 soap history            past clean-ups
@@ -122,28 +182,42 @@ Exit codes: `0` success, `1` error or cancelled, `2` nothing matched.
 
 ## How soap cleans
 
-- **Nothing goes without a preview.** In the UI you tick items, press `c`, read the preview and
+- **Nothing goes without a preview.** In the UI you select items, press `c`, read the preview and
   press `y`. `soap clean` asks before it starts. Use `--dry-run` to only look.
 - **Each item says how it goes.**
-  - **To the Trash:** Disk, Dupes, Apps, Xcode archives and iOS device backups. You can put them
+  - **To the Trash:** Disk, Duplicates, Apps, Xcode archives and iOS device backups. You can put them
     back: press `h` and then `u`, or run `soap restore <id>`.
   - **Removed for good:** caches and logs that rebuild by themselves, project build folders that
     you reinstall (the item says how, such as `composer install`), and emptying the Trash.
   - **The tool's own command:** Docker images and build cache, old simulators and runtimes, and the
     Go, pnpm and Homebrew caches run that tool's own clean-up, such as `docker builder prune -a -f`
     or `brew cleanup --prune=all`.
-- **Only safe items are ticked by default.** You tick everything else yourself.
+- **Only safe items are selected by default.** You select everything else yourself.
 - **soap never** asks for an admin password, runs clean-ups with `sudo`, removes Apple's own apps,
   or removes an app that is running.
 - soap keeps a history of every clean-up in `~/Library/Application Support/soap/history.jsonl`.
 
 ## Permissions
 
-- **Full Disk Access is optional.** Without it, soap skips the folders macOS protects and tells
-  you what it skipped. To include them, open System Settings › Privacy & Security › Full Disk
-  Access, and turn it on for your terminal app.
-- **Quitting an app** from soap uses Apple Events. The first time, macOS may ask you to let your
-  terminal control that app.
+Press **`P`** on any screen to review access. Soap uses the terminal name reported
+by your environment as a hint. If you use a multiplexer, check the terminal app
+that started it.
+
+- Move with `j` and `k` or the arrow keys. Press `Enter` to open the selected pane
+  in System Settings › Privacy & Security. You decide whether to change access.
+- Press `r` to check whether Soap can list Documents, Downloads, Desktop and the
+  Trash. macOS may ask for consent. A readable Trash only confirms access to
+  that folder. Unreadable files can also be caused by ownership or other errors.
+- Rechecking refreshes affected scans that are already in use. Soap preserves
+  Disk marks and duplicate selections. Finish reviewing them before rescanning
+  those screens manually. If access stays blocked, quit and reopen your terminal.
+- Press `Esc` to return to the previous screen.
+
+**Full Disk Access is optional.** Enabling it for your terminal also gives other
+commands run there broader access. Prefer Files & Folders when only a specific
+folder is needed. App Management applies to removing protected apps. Automation
+consent applies per app when requesting a normal quit. Soap never tests these
+permissions by quitting or deleting anything.
 
 ## Settings
 
@@ -160,9 +234,9 @@ soap writes its settings to `~/Library/Application Support/soap/config.json` the
 
 | Setting | Meaning |
 |---------|---------|
-| `project_roots` | The folders where Dev looks for your projects |
-| `stale_days` | Dev offers a project's build folders when the project didn't change for this many days |
-| `dupes_min_mb` | Dupes leaves out files smaller than this many MB |
+| `project_roots` | The folders where Developer looks for your projects |
+| `stale_days` | Developer offers a project's build folders when the project didn't change for this many days |
+| `dupes_min_mb` | Duplicates leaves out files smaller than this many MB |
 | `unused_days` | Apps calls an app unused when you didn't open it for this many days |
 
 ## Build from source
@@ -197,8 +271,11 @@ codesign -s - -f dist/soap
 ## Uninstall
 
 ```bash
-sudo rm /usr/local/bin/soap
+rm "$HOME/.local/bin/soap"
 ```
+
+If you previously installed to `/usr/local/bin`, that copy can be removed separately
+with `sudo rm /usr/local/bin/soap`.
 
 To also remove the settings, the history and the IP database:
 

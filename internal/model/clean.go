@@ -85,34 +85,35 @@ type Copy struct {
 	Path  string    `json:"path"`
 	Made  time.Time `json:"made"` // when the file was created
 	Stamp Stamp     `json:"stamp"`
-	Keep  bool      `json:"keep,omitempty"` // the copy that k and K leave unticked
+	Keep  bool      `json:"keep,omitempty"` // the copy left unticked by default
 }
 
 // CleanItem is one thing a clean-up screen can remove.
 type CleanItem struct {
-	ID      string   `json:"id"` // stable across scans
-	Screen  Screen   `json:"screen"`
-	Group   string   `json:"group"`
-	Name    string   `json:"name"`
-	Detail  string   `json:"detail,omitempty"`
-	Size    uint64   `json:"size"`                      // bytes freed by cleaning (an estimate for commands)
-	SizeMin bool     `json:"size_is_minimum,omitempty"` // some folders couldn't be read
-	Method  Method   `json:"method"`
-	Paths   []string `json:"paths,omitempty"`   // for Delete and Trash
-	Root    string   `json:"root,omitempty"`    // every path must sit strictly inside it
-	Marker  string   `json:"marker,omitempty"`  // a file that must still exist when cleaning (project folders)
-	Command []string `json:"command,omitempty"` // for Command
-	SizeOf  []string `json:"size_of,omitempty"` // for Command: folders whose size, measured before and after, shows what it freed
-	Safe    bool     `json:"safe"`              // pre-ticked unless busy or blocked
-	App     string   `json:"app,omitempty"`     // busy while a process with this name runs
-	Busy    bool     `json:"busy,omitempty"`
-	Blocked string   `json:"blocked,omitempty"` // why it can't be cleaned at all
-	Order   int      `json:"-"`                 // lower comes first in its group, before size
+	AppStore bool     `json:"-"`
+	ID       string   `json:"id"` // stable across scans
+	Screen   Screen   `json:"screen"`
+	Group    string   `json:"group"`
+	Name     string   `json:"name"`
+	Detail   string   `json:"detail,omitempty"`
+	Size     uint64   `json:"size"`                      // bytes freed by cleaning (an estimate for commands)
+	SizeMin  bool     `json:"size_is_minimum,omitempty"` // some folders couldn't be read
+	Method   Method   `json:"method"`
+	Paths    []string `json:"paths,omitempty"`   // for Delete and Trash
+	Root     string   `json:"root,omitempty"`    // every path must sit strictly inside it
+	Marker   string   `json:"marker,omitempty"`  // a file that must still exist when cleaning (project folders)
+	Command  []string `json:"command,omitempty"` // for Command
+	SizeOf   []string `json:"size_of,omitempty"` // for Command: folders whose size, measured before and after, shows what it freed
+	Safe     bool     `json:"safe"`              // pre-ticked unless busy or blocked
+	App      string   `json:"app,omitempty"`     // busy while a process with this name runs
+	Busy     bool     `json:"busy,omitempty"`
+	Blocked  string   `json:"blocked,omitempty"` // why it can't be cleaned at all
+	Order    int      `json:"-"`                 // lower comes first in its group, before size
 
 	Stamp    *Stamp `json:"stamp,omitempty"`    // Disk and Dupes: the path as scanned; the item is skipped if it changed
 	Set      string `json:"set,omitempty"`      // Dupes: the set of identical files this copy belongs to
 	Copies   []Copy `json:"copies,omitempty"`   // Dupes: every copy in the set, so the cleaner can check one stays
-	Keep     bool   `json:"keep,omitempty"`     // Dupes: this is the copy that k and K leave unticked
+	Keep     bool   `json:"keep,omitempty"`     // Dupes: this is the copy left unticked by default
 	Unshared uint64 `json:"unshared,omitempty"` // Dupes: the bytes only this copy holds, which removing it frees
 
 	Bundle string    `json:"bundle,omitempty"`  // Apps: the app's .app bundle, on its own row and its leftovers; busy while a process from inside it runs
@@ -168,11 +169,22 @@ func (c CleanItem) How() string {
 }
 
 // Note is a line a finder wants shown, for a whole screen (Group "") or for one group.
+// AccessIssue categorizes scan observations for the interactive permission manager.
+type AccessIssue int
+
+const (
+	AccessNone AccessIssue = iota
+	AccessAppManagement
+	AccessAppData
+	AccessSkipped
+)
+
 type Note struct {
-	Screen Screen `json:"screen"`
-	Group  string `json:"group,omitempty"`
-	Text   string `json:"text"`
-	Code   string `json:"code,omitempty"` // what the note means, for code that reacts to it; "" for most notes
+	Access AccessIssue `json:"-"`
+	Screen Screen      `json:"screen"`
+	Group  string      `json:"group,omitempty"`
+	Text   string      `json:"text"`
+	Code   string      `json:"code,omitempty"` // what the note means, for code that reacts to it; "" for most notes
 }
 
 // NoteNoFullDiskAccess is the code of Junk's note that the terminal has no Full Disk Access, so

@@ -16,7 +16,7 @@ import (
 func TestPortsScreenShowsListeners(t *testing.T) {
 	h := openPorts(t, portsSnapshot())
 	s := h.screen()
-	for _, want := range []string{"1 Ports", "Listening ports", "sort: port", "3000", "node", "next dev", "→ store-backend-mysql-1", "php-fpm", "mem 11.0 GB/18.0 GB warning"} {
+	for _, want := range []string{"1 Ports", "Listening ports", "sort: port", "3000", "Node.js", "next dev", "DOCKER → store-backend-mysql-1", "php-fpm", "mem 11.0 GB/18.0 GB warning"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("screen is missing %q:\n%s", want, s)
 		}
@@ -176,13 +176,13 @@ func TestPauseAndResume(t *testing.T) {
 
 func TestHelpOverlay(t *testing.T) {
 	h := openPorts(t, portsSnapshot())
-	h.press("?")
-	if !strings.Contains(h.screen(), "Press any key to close this help.") {
+	h.press("H")
+	if !strings.Contains(h.screen(), "esc close") {
 		t.Fatal("no help")
 	}
-	h.press("j")
-	if strings.Contains(h.screen(), "Press any key") {
-		t.Error("any key should close the help")
+	h.press("esc")
+	if strings.Contains(h.screen(), "esc close") {
+		t.Error("esc should close the help")
 	}
 }
 

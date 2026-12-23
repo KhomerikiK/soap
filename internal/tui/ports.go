@@ -17,14 +17,17 @@ type portsScreen struct{}
 
 func (portsScreen) name() string { return "Ports" }
 
-func (portsScreen) columns() []column {
-	return []column{{"PORT", 6}, {"PROTO", 6}, {"PID", 7}, {"PROCESS", 20}, {"USER", 10}, {"BIND", 16}, {"NOTE", 0}}
+func (portsScreen) columns(width int) []column {
+	if width < 104 {
+		return []column{{"PORT", 6}, {"PROTO", 5}, {"PID", 6}, {"PROCESS", 15}, {"USER", 8}, {"LISTENING ON", 12}, {"TYPE / NOTE", 0}}
+	}
+	return []column{{"PORT", 6}, {"PROTO", 6}, {"PID", 7}, {"PROCESS", 20}, {"USER", 10}, {"LISTENING ON", 16}, {"TYPE / NOTE", 0}}
 }
 
 func (portsScreen) sortModes() []string { return []string{"port", "process", "pid"} }
 
 func (portsScreen) hints() []hint {
-	return []hint{{"j/k", "move"}, {"x", "kill"}, {"X", "force kill"}, {"/", "filter"}, {"s", "sort"}, {"p", "pause"}, {"?", "help"}, {"q", "quit"}}
+	return []hint{{"j/k", "move"}, {"x", "kill"}, {"X", "force kill"}, {"/", "filter"}, {"s", "sort"}, {"p", "pause"}, {"?", "explain"}, {"q", "quit"}}
 }
 
 func (portsScreen) problem(m *Model) string {
@@ -37,7 +40,7 @@ func (portsScreen) problem(m *Model) string {
 func (portsScreen) empty(*Model) string { return "Nothing is listening." }
 
 func (portsScreen) preamble(m *Model) []string {
-	lines := []string{" " + accent.Render("Listening ports") + faint.Render(fmt.Sprintf("  %d", len(m.snap.Listeners)))}
+	lines := []string{" " + accent.Bold(true).Render("Listening ports") + faint.Render(fmt.Sprintf("  %d", len(m.snap.Listeners)))}
 	if err := m.snap.DockerErr; err != nil {
 		lines = append(lines, " "+warn.Render(oneLine("Couldn't read Docker containers, so container names are missing: "+err.Error())))
 	}
@@ -55,8 +58,13 @@ func (portsScreen) rows(m *Model) []row {
 	rows := make([]row, 0, len(ls))
 	for _, l := range ls {
 		note, noteStyle := l.Note, faint
-		if l.Container != "" {
-			note, noteStyle = "→ "+l.Container, accent
+		switch {
+		case l.Container != "":
+			note, noteStyle = "DOCKER → "+l.Container, developer.Bold(true)
+		case l.Engine:
+			note, noteStyle = "ENGINE  "+note, developer
+		case l.System:
+			note, noteStyle = "SYSTEM  "+note, warn
 		}
 		user, userStyle := l.User, plain
 		if user == "" {
@@ -65,9 +73,17 @@ func (portsScreen) rows(m *Model) []row {
 		if l.UID != m.deps.UID {
 			userStyle = warn
 		}
+		if l.Project != "" && !m.technical {
+			noteStyle = developer
+		}
+		if note == "" && !m.technical {
+			note = service(l)
+		}
+		name := m.displayName(l.Process, l.ID)
 		rows = append(rows, row{
-			cells:  []string{strconv.Itoa(int(l.Port)), l.Proto, strconv.Itoa(l.PID), l.Process, user, l.Bind, note},
-			styles: []lipgloss.Style{plain, plain, plain, plain, userStyle, plain, noteStyle},
+			match:  fmt.Sprintf("%d %s %d %s %s %s %s %s %s", l.Port, l.Proto, l.PID, l.Process, m.identify(l.Process, l.PID).name, l.User, l.Bind, note+" "+service(l), l.Project),
+			cells:  []string{strconv.Itoa(int(l.Port)), l.Proto, strconv.Itoa(l.PID), name, user, l.Bind, note},
+			styles: []lipgloss.Style{accent.Bold(true), faint, plain, bold, userStyle, plain, noteStyle},
 			item:   l,
 		})
 	}

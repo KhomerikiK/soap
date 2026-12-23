@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/KhomerikiK/soap/internal/model"
 )
@@ -50,10 +51,12 @@ type diskScreen struct{}
 
 func (diskScreen) name() string            { return "Disk" }
 func (diskScreen) cleanupID() model.Screen { return model.ScreenDisk }
-func (diskScreen) columns() []column       { return []column{{"SIZE", 12}, {"SHARE", 10}, {"NAME", 0}} }
-func (diskScreen) sortModes() []string     { return []string{"size", "name"} }
-func (diskScreen) hints() []hint           { return nil }
-func (diskScreen) problem(*Model) string   { return "" }
+func (diskScreen) columns(width int) []column {
+	return []column{{"SIZE", 12}, {"SHARE", meterWidth(width)}, {"NAME", 0}}
+}
+func (diskScreen) sortModes() []string   { return []string{"size", "name"} }
+func (diskScreen) hints() []hint         { return nil }
+func (diskScreen) problem(*Model) string { return "" }
 
 func (diskScreen) hintsFor(m *Model) []hint {
 	if hints, ok := flowHints(m.checks[model.ScreenDisk]); ok {
@@ -62,7 +65,7 @@ func (diskScreen) hintsFor(m *Model) []hint {
 	if m.disk.walking { // c and r are refused during a walk, so the line has room for esc and q
 		return []hint{{"enter", "open"}, {"⌫", "up"}, {"space", "mark"}, {".", "hidden"}, {"h", "history"}, {"esc", "stop"}, {"q", "quit"}}
 	}
-	hints := []hint{{"enter", "open"}, {"⌫", "up"}, {"space", "mark"}, {"c", "move to Trash"}, {"r", "walk again"}, {".", "hidden"}, {"h", "history"}}
+	hints := []hint{{"enter", "open"}, {"⌫", "up"}, {"space", "mark"}, {"c", "trash"}, {"r", "rescan"}, {".", "hidden"}, {"h", "history"}, {"q", "quit"}}
 	return hints
 }
 
@@ -108,14 +111,18 @@ func (diskScreen) preamble(m *Model) []string {
 		return withICloudWarning(m.deps.Home, cs, lines)
 	}
 	d := m.disk
-	head := " " + accent.Render("Disk · "+model.HomePath(m.deps.Home, d.dir))
+	path := strings.ReplaceAll(model.HomePath(m.deps.Home, d.dir), "/", " › ")
+	if over := ansi.StringWidth(path) - m.width/2; over > 0 {
+		path = ansi.TruncateLeft(path, over+1, "…")
+	}
+	head := " " + accent.Bold(true).Render("Disk · "+path)
 	if d.tree == nil {
 		return []string{head}
 	}
 	p := d.tree.Progress()
 	switch {
 	case d.walking:
-		head += faint.Render(fmt.Sprintf("   walking… %s files · %s", model.HumanCount(p.Files), model.HumanBytes(p.Bytes)))
+		head += "  " + m.spinner() + faint.Render(fmt.Sprintf(" walking… %s files · %s", model.HumanCount(p.Files), model.HumanBytes(p.Bytes)))
 	case p.Stopped:
 		head += warn.Render("   walk stopped: r walks again")
 	default:
@@ -128,16 +135,9 @@ func (diskScreen) preamble(m *Model) []string {
 	}
 	lines := []string{head}
 	if p.Unreadable > 0 {
-		lines = append(lines, " "+warn.Render(fmt.Sprintf("%s couldn't be read, so sizes with ≥ are at least what's shown. To see %s, give your terminal Full Disk Access (System Settings › Privacy & Security › Full Disk Access).", folders(p.Unreadable), toSee(p.Unreadable))))
+		lines = append(lines, notice(fmt.Sprintf("%s couldn't be read, so sizes with ≥ are at least what's shown.", folders(p.Unreadable)), m.width, warn)...)
 	}
 	return lines
-}
-
-func toSee(n int) string {
-	if n == 1 {
-		return "it"
-	}
-	return "them"
 }
 
 func folders(n int) string {
@@ -176,7 +176,12 @@ func (diskScreen) rows(m *Model) []row {
 		if model.InICloudDrive(m.deps.Home, e.Path) {
 			name += " · in iCloud Drive"
 		}
-		rows = append(rows, row{cells: []string{mark + diskSize(e), shareBar(e.Size, total), name},
+		if m.technical {
+			name = e.Path
+		} else if hint := folderHint(e.Path); hint != "" && e.Dir {
+			name += " · " + hint
+		}
+		rows = append(rows, row{match: e.Name + " " + e.Path + " " + e.Package + " " + folderHint(e.Path) + " " + diskSize(e), cells: []string{mark + diskSize(e), meter(float64(e.Size), float64(total), meterWidth(m.width)), name},
 			styles: []lipgloss.Style{plain, accent, plain}, item: diskRow{e}})
 	}
 	return rows
@@ -191,15 +196,6 @@ func diskSize(e model.DiskEntry) string {
 		return "≥ " + model.HumanBytes(e.Size)
 	}
 	return model.HumanBytes(e.Size)
-}
-
-// shareBar shows size as a share of total, in up to eight blocks.
-func shareBar(size, total uint64) string {
-	if total == 0 {
-		return ""
-	}
-	n := int(float64(size)/float64(total)*8 + 0.5)
-	return strings.Repeat("█", max(0, min(n, 8)))
 }
 
 func (diskScreen) key(m *Model, key string, r *row) (tea.Cmd, bool) {

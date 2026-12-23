@@ -143,7 +143,7 @@ func TestAppsThatNeedAPasswordTickOnlyTheirFiles(t *testing.T) {
 	if cs.ticked["apps/com.microsoft.teams2"] || !cs.ticked["apps/com.microsoft.teams2/Library/Containers/com.microsoft.teams2"] {
 		t.Errorf("ticked = %v", cs.ticked)
 	}
-	if s := h.screen(); !strings.Contains(s, "Microsoft Teams needs your password, so only its files are ticked. f shows it in Finder.") {
+	if s := h.screen(); !strings.Contains(s, "Microsoft Teams needs your password, so only its files are selected. f shows it in Finder.") {
 		t.Errorf("screen:\n%s", s)
 	}
 	h.pump(h.press("f"))
@@ -168,7 +168,7 @@ func TestAppsBusyAppCantBeTicked(t *testing.T) {
 func TestAppsRemovedAppsLeftoversAreTickedOneAtATime(t *testing.T) {
 	h, revealed := openApps(t, appsFixture())
 	h.press("down", "down", "down", "space")
-	if s := h.screen(); !strings.Contains(s, "Tick these one at a time: each one could still belong to an app Spotlight can't see.") {
+	if s := h.screen(); !strings.Contains(s, "Select these one at a time: each one could still belong to an app Spotlight can't see.") {
 		t.Errorf("screen:\n%s", s)
 	}
 	h.press("enter", "down", "space")

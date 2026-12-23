@@ -92,11 +92,11 @@ func TestHomeBoxAt80x20(t *testing.T) {
 	for _, want := range []string{
 		"╭─ Needs attention ", " 1–5 of 8 ─╮",
 		"   ◆ 26.8 GB that soap moved still sits in the Trash", "empty it in Finder │",
-		"◆ Simulators hold 23.2 GB", "5 Dev │",
-		"│ ▸ ◆ 11.1 GB of safe junk is ready to clean", "4 Junk │",
-		"├─ System ", "┬─ What you can free ",
-		"│ CPU  ", " 18%", "│ Mem  ━", " 14.1/18.0 GB", "normal · swap 2.0 GB", "│ Net  ↓ 1.8 KB/s   ↑ 2.9 KB/s", "│ Disk ━", " 109 GB free ",
-		"│ 4 Junk  ━", "13.2 GB  11.1 safe", "│ 5 Dev   ━", "38.6 GB  none safe", "│ 8 Apps  ━", "7.2 GB  1 unused",
+		"◆ Simulators hold 23.2 GB", "5 Developer │",
+		"│ ▸ ◆ 11.1 GB of safe junk is ready to clean", "4 Cleanup │",
+		"├─ System ", "┬─ Reclaimable space ",
+		"│ CPU  ", " 18%", "│ Mem  █", " 14.1/18.0 GB", "normal · swap 2.0 GB", "│ Net  ↓ 1.8 KB/s   ↑ 2.9 KB/s", "│ Disk █", " 109 GB free ",
+		"│ 4 Clean █", "13.2 GB  11.1 safe", "│ 5 Dev   █", "38.6 GB  none safe", "│ 8 Apps  █", "7.2 GB  1 unused",
 		"│ 6 Disk  not walked yet · enter walks", "│ 7 Dupes not scanned yet · enter scans│",
 		"├─ Ports ", "┼─ History ",
 		"│ 7 listening · 5 from your apps", "│ :53 dnsmasq  :4040 ngrok  +3 more",
@@ -129,13 +129,13 @@ func TestHomeBoxInALargerWindow(t *testing.T) {
 	checkBox(t, lines, 110, 24)
 	s := ansi.Strip(strings.Join(lines, "\n"))
 	for _, want := range []string{
-		" 4–8 of 8 ─╮", "Give your terminal Full Disk Access to see the Trash and iOS backups",
+		" 4–8 of 8 ─╮", "Trash and iOS backups may be hidden",
 		"normal · swap 2.0 GB · compressed 2.0 GB", "109 GB free of 460",
 		"11.1 GB safe", "Simulators 23.2 GB",
 		"├─ Top memory ", "┼─ Network ", "│ Claude               2.7 GB   23%", "│ 2 apps · 57 connections",
 		"│ Brave Browser        ↓ 1.8 KB/s   ↑ 2.9 KB/s",
 		"│ :53    dnsmasq        127.0.0.1", "│ :5432  postgres       127.0.0.1, ::1",
-		"│ 4 Junk  ━━━━━", "13.2 GB  11.1 GB safe", "38.6 GB  Simulators 23.2 GB",
+		"│ 4 Clean █████", "13.2 GB  11.1 GB safe", "38.6 GB  Simulators 23.2 GB",
 		"111 GB freed in 3 clean-ups since 6 Nov", "26.8 GB in the Trash · you can put it back", "6 Nov 18:22  26.8 GB  2 items to the Trash",
 	} {
 		if !strings.Contains(s, want) {
@@ -155,7 +155,7 @@ func TestHomeBoxSpinsAndSaysWhenNothingNeedsYou(t *testing.T) {
 	checkBox(t, lines, 80, 16)
 	s := ansi.Strip(strings.Join(lines, "\n"))
 	for _, want := range []string{
-		"│ ✓ Nothing needs you now.", "╭─ Needs attention ───", "│ 4 Junk  ⠹ scanning · 2 of 5 checks", "│ 6 Disk  ⠹ walking 1.2M files", "│ 7 Dupes ⠹ finding copies",
+		"│ ✓ Nothing needs you now.", "╭─ Needs attention ───", "│ 4 Clean ⠹ scanning · 2 of 5 checks", "│ 6 Disk  ⠹ walking 1.2M files", "│ 7 Dupes ⠹ finding copies",
 		"│ Mem  Couldn't read memory", "│ Couldn't read sockets", "│ Nothing cleaned yet.", "│ 8 Apps  not available",
 	} {
 		if !strings.Contains(s, want) {

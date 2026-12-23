@@ -169,7 +169,7 @@ func TestHomeRScansAgain(t *testing.T) {
 	if want := slices.Repeat(lightScans, 2); !slices.Equal(fc.screens, want) {
 		t.Errorf("scans = %v, want %v", fc.screens, want)
 	}
-	if !strings.Contains(h.screen(), "Scanning Junk, Dev and Apps again…") {
+	if !strings.Contains(h.screen(), "Scanning Cleanup, Developer and Apps again…") {
 		t.Errorf("screen:\n%s", h.screen())
 	}
 	h.press("4", "c")

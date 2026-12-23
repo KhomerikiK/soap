@@ -2,6 +2,8 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -66,7 +68,26 @@ func (cs *checkState) groups(byName bool) []model.CleanGroup {
 	for _, ns := range cs.notes {
 		notes = append(notes, ns...)
 	}
-	return model.GroupItems(cs.list(), notes, cs.errs, byName)
+	groups := model.GroupItems(cs.list(), notes, cs.errs, byName)
+	for _, g := range groups {
+		if g.Name == "Projects" && len(g.Items) > 0 && g.Items[0].Screen == model.ScreenDev {
+			// Keep project order by first occurrence in the current sort.
+			ranks := map[string]int{}
+			root := func(it model.CleanItem) string {
+				if len(it.Paths) > 0 {
+					return filepath.Dir(it.Paths[0])
+				}
+				return it.ID
+			}
+			for _, it := range g.Items {
+				if _, ok := ranks[root(it)]; !ok {
+					ranks[root(it)] = len(ranks)
+				}
+			}
+			sort.SliceStable(g.Items, func(i, j int) bool { return ranks[root(g.Items[i])] < ranks[root(g.Items[j])] })
+		}
+	}
+	return groups
 }
 
 // tickedItems are the ticked, tickable items in the order the screen shows them.
@@ -86,7 +107,7 @@ func (cs *checkState) screenNotes() []string {
 	var out []string
 	for _, ns := range cs.notes {
 		for _, n := range ns {
-			if n.Group == "" {
+			if n.Group == "" && (n.Access == model.AccessNone || n.Access == model.AccessSkipped) && n.Code != model.NoteNoFullDiskAccess {
 				out = append(out, n.Text)
 			}
 		}
@@ -102,8 +123,8 @@ type checklistScreen struct {
 }
 
 var (
-	junkScreen = checklistScreen{id: model.ScreenJunk, title: "Junk"}
-	devScreen  = checklistScreen{id: model.ScreenDev, title: "Dev"}
+	junkScreen = checklistScreen{id: model.ScreenJunk, title: "Cleanup"}
+	devScreen  = checklistScreen{id: model.ScreenDev, title: "Developer"}
 )
 
 // groupRef is the item behind a group's row.
@@ -151,10 +172,12 @@ func (m *Model) focusRow(match func(item any) bool) bool {
 
 func (s checklistScreen) cleanupID() model.Screen { return s.id }
 func (s checklistScreen) name() string            { return s.title }
-func (s checklistScreen) columns() []column       { return []column{{"ITEM", 46}, {"SIZE", 10}, {"", 0}} }
-func (s checklistScreen) sortModes() []string     { return []string{"size", "name"} }
-func (s checklistScreen) hints() []hint           { return nil }
-func (s checklistScreen) problem(*Model) string   { return "" }
+func (s checklistScreen) columns(width int) []column {
+	return []column{{"ITEM", min(48, width*38/100)}, {"SIZE", 11}, {"STATUS", 9}, {"DETAIL", 0}}
+}
+func (s checklistScreen) sortModes() []string   { return []string{"size", "name"} }
+func (s checklistScreen) hints() []hint         { return nil }
+func (s checklistScreen) problem(*Model) string { return "" }
 
 func (s checklistScreen) empty(m *Model) string {
 	cs := m.checks[s.id]
@@ -182,7 +205,7 @@ func (s checklistScreen) hintsFor(m *Model) []hint {
 	if hints, ok := flowHints(m.checks[s.id]); ok {
 		return hints
 	}
-	return []hint{{"j/k", "move"}, {"space", "tick"}, {"enter", "open"}, {"a", "safe only"}, {"c", "clean"}, {"h", "history"}, {"r", "rescan"}, {"q", "quit"}}
+	return []hint{{"j/k", "move"}, {"space", "select"}, {"enter", "open"}, {"a", "safe only"}, {"c", "clean"}, {"h", "history"}, {"r", "rescan"}, {"q", "quit"}}
 }
 
 func (s checklistScreen) onShow(m *Model) tea.Cmd {
@@ -217,11 +240,17 @@ func (m *Model) flowEsc(s model.Screen) bool {
 func flowPreamble(cs *checkState) (lines []string, ok bool) {
 	switch cs.mode {
 	case modePreview, modeCleaning:
-		title := "Clean-up preview"
+		n := len(cs.queue)
+		size := model.HumanBytes(model.TotalSize(cs.queue))
 		if cs.mode == modeCleaning {
-			title = "Cleaning"
+			done := len(cs.status)
+			return []string{" " + accent.Bold(true).Render("Cleaning") + "  " + good.Render(meter(float64(done), float64(n), 18)) + fmt.Sprintf("  %d/%d · %s", done, n, size)}, true
 		}
-		return []string{" " + accent.Render(title) + faint.Render(fmt.Sprintf("  %d items · %s", len(cs.queue), model.HumanBytes(model.TotalSize(cs.queue))))}, true
+		count := fmt.Sprintf("%d items", n)
+		if n == 1 {
+			count = "1 item"
+		}
+		return []string{" " + accent.Bold(true).Render("Clean-up preview") + faint.Render("  "+count+" · "+size)}, true
 	case modeHistory:
 		return []string{" " + accent.Render("History") + faint.Render(fmt.Sprintf("  %d entries", len(cs.history)))}, true
 	}
@@ -249,17 +278,17 @@ func (s checklistScreen) preamble(m *Model) []string {
 	if lines, ok := flowPreamble(cs); ok {
 		return lines
 	}
-	byName := m.sortIdx[m.tab] == 1
-	lines := []string{" " + accent.Render(s.title) + faint.Render(fmt.Sprintf("  found %s · %s ticked",
-		model.HumanBytes(model.TotalSize(cs.list())), model.HumanBytes(model.TotalSize(cs.tickedItems(byName)))))}
-	switch {
-	case cs.scanning && cs.total > 0:
-		lines = append(lines, faint.Render(fmt.Sprintf(" Scanning… %d of %d checks done", cs.done, cs.total)))
-	case cs.scanning:
-		lines = append(lines, faint.Render(" Scanning…"))
+	title := accent.Bold(true)
+	if s.id == model.ScreenDev {
+		title = developer.Bold(true)
+	}
+	lines := []string{" " + title.Render(s.title) + faint.Render("  found "+model.HumanBytes(model.TotalSize(cs.list())))}
+
+	if cs.scanning {
+		lines = append(lines, m.scanProgress(cs, "Scanning…"))
 	}
 	for _, n := range cs.screenNotes() {
-		lines = append(lines, " "+warn.Render(oneLine(n)))
+		lines = append(lines, notice(n, m.width, warn)...)
 	}
 	return lines
 }
@@ -281,10 +310,15 @@ func (s checklistScreen) rows(m *Model) []row {
 		return rows
 	}
 	var rows []row
-	for _, g := range cs.groups(m.sortIdx[m.tab] == 1) {
+	groups := cs.groups(m.sortIdx[m.tab] == 1)
+	var total uint64
+	for _, g := range groups {
+		total += g.Size
+	}
+	for _, g := range groups {
 		names := []string{g.Name}
 		for _, it := range g.Items {
-			names = append(names, it.Name)
+			names = append(names, it.Name, it.ID, projectLabel(it))
 		}
 		match := strings.Join(names, " ")
 		arrow := "▸"
@@ -299,13 +333,23 @@ func (s checklistScreen) rows(m *Model) []row {
 			count = fmt.Sprintf("%d items", n)
 		}
 		ref := groupRef{g.Name}
-		rows = append(rows, row{cells: []string{arrow + " " + tickBox(model.GroupTick(g.Items, cs.ticked)) + " " + g.Name, model.HumanBytes(g.Size), count},
-			styles: []lipgloss.Style{plain, plain, faint}, match: match, item: ref})
+		badge, style := "", faint
+		for i, it := range g.Items {
+			b, s := safety(it)
+			if i > 0 && b != badge {
+				badge, style = "REVIEW", warn
+				break
+			}
+			badge, style = b, s
+		}
+		rows = append(rows, row{cells: []string{arrow + " " + tickBox(model.GroupTick(g.Items, cs.ticked)) + " " + g.Name, model.HumanBytes(g.Size), badge, meter(float64(g.Size), float64(total), meterWidth(m.width)) + "  " + count},
+			styles: []lipgloss.Style{bold, bold, style, accent}, match: match, item: ref})
 		if g.Err != "" {
 			rows = append(rows, row{text: "      " + oneLine("Couldn't check: "+g.Err), textStyle: danger, match: match, item: ref})
 		}
 		if cs.open[g.Name] {
-			for _, it := range g.Items {
+			for i, it := range g.Items {
+				status, tone := safety(it)
 				box := "[ ]"
 				if cs.ticked[it.ID] && it.Tickable() {
 					box = "[x]"
@@ -314,8 +358,16 @@ func (s checklistScreen) rows(m *Model) []row {
 				if r := it.Reason(); r != "" {
 					detail, style = r, warn
 				}
-				rows = append(rows, row{cells: []string{"    " + box + " " + it.Name, sizeText(it), detail},
-					styles: []lipgloss.Style{plain, plain, style}, match: match, item: it})
+				name := projectLabel(it)
+				toneName := plain
+				if it.Marker != "" {
+					toneName = developer
+				}
+				if m.technical {
+					name = it.ID
+				}
+				rows = append(rows, row{cells: []string{treeBranch(i, len(g.Items)) + box + " " + name, sizeText(it), status, detail},
+					styles: []lipgloss.Style{toneName, plain, tone, style}, match: match, item: it})
 			}
 		}
 		for _, n := range g.Notes {
@@ -433,7 +485,7 @@ func (s checklistScreen) key(m *Model, key string, r *row) (tea.Cmd, bool) {
 		for id, it := range cs.items {
 			cs.ticked[id] = it.PreTicked()
 		}
-		m.setMsg("Ticked the safe items only.", faint)
+		m.setMsg("Selected the safe items only.", faint)
 	case "c":
 		return m.askClean(s.id), true
 	case "h":
@@ -483,16 +535,19 @@ func (m *Model) askClean(s model.Screen) tea.Cmd {
 	cs := m.checks[s]
 	items := model.AppsFirst(cs.tickedItems(m.sortIdx[m.tab] == 1)) // as the Cleaner orders them
 	if len(items) == 0 {
-		m.setMsg("Nothing is ticked.", warn)
+		m.setMsg("Nothing is selected.", warn)
 		return nil
 	}
 	if whole := model.WholeSets(items); len(whole) > 0 {
 		m.setMsg(model.KeepMessage(whole[0]), warn)
 		return nil
 	}
+	m.filter = "" // The preview must show the entire queue, including ticks outside the filter.
 	cs.mode, cs.queue = modePreview, items
 	m.resetSelection()
 	m.confirm = &confirmation{
+		preview: true,
+		danger:  slices.ContainsFunc(items, func(it model.CleanItem) bool { return it.Method == model.MethodDelete }),
 		text:    model.Summary(items),
 		working: "Cleaning…",
 		yes:     func() tea.Msg { return cleanStartMsg{screen: s} },
@@ -525,7 +580,7 @@ func (m *Model) cleaning() bool {
 	return false
 }
 
-// backgroundJob names the long job that is running, the Disk walk or the Dupes scan, or is "".
+// backgroundJob names the long job that is running, the Disk walk or the Duplicates scan, or is "".
 // No clean-up starts while one runs.
 func (m *Model) backgroundJob() string {
 	if m.disk.walking {
@@ -535,7 +590,7 @@ func (m *Model) backgroundJob() string {
 		return diskMeasuring
 	}
 	if m.checks[model.ScreenDupes].scanning {
-		return "the Dupes scan"
+		return "the Duplicates scan"
 	}
 	return ""
 }

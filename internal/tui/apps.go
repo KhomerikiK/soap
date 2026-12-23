@@ -14,7 +14,7 @@ import (
 )
 
 // appsScreen lists the apps, unused ones first, each with its leftovers, and then the leftovers of
-// removed apps. It runs on part 2's checklist state. Nothing is ticked until the user asks.
+// removed apps. It runs on part 2's checklist state. Nothing is selected until the user asks.
 type appsScreen struct{}
 
 // appGroupRef is the group behind a group's row: an app's bundle, or removedKey.
@@ -25,16 +25,18 @@ const removedKey = "removed"
 
 func (appsScreen) name() string            { return "Apps" }
 func (appsScreen) cleanupID() model.Screen { return model.ScreenApps }
-func (appsScreen) columns() []column       { return []column{{"APP", 60}, {"SIZE", 10}, {"", 0}} }
-func (appsScreen) sortModes() []string     { return []string{"unused", "size"} }
-func (appsScreen) hints() []hint           { return nil }
-func (appsScreen) problem(*Model) string   { return "" }
+func (appsScreen) columns(width int) []column {
+	return []column{{"APP", min(60, width*42/100)}, {"SIZE", 11}, {"LAST USE / STATUS", 0}}
+}
+func (appsScreen) sortModes() []string   { return []string{"unused", "size"} }
+func (appsScreen) hints() []hint         { return nil }
+func (appsScreen) problem(*Model) string { return "" }
 
 func (appsScreen) hintsFor(m *Model) []hint {
 	if hints, ok := flowHints(m.checks[model.ScreenApps]); ok {
 		return hints
 	}
-	return []hint{{"j/k", "move"}, {"space", "tick"}, {"enter", "open"}, {"f", "show in Finder"}, {"c", "move to Trash"}, {"h", "history"}, {"r", "rescan"}, {"q", "quit"}}
+	return []hint{{"j/k", "move"}, {"space", "select"}, {"enter", "open"}, {"f", "Finder"}, {"c", "trash"}, {"h", "history"}, {"r", "rescan"}, {"q", "quit"}}
 }
 
 func (appsScreen) onShow(m *Model) tea.Cmd {
@@ -90,13 +92,12 @@ func (appsScreen) preamble(m *Model) []string {
 	if apps != 1 {
 		count = fmt.Sprintf("%d apps", apps)
 	}
-	lines := []string{" " + accent.Render("Apps") + faint.Render(fmt.Sprintf("  %s · found %s · %s ticked",
-		count, model.HumanBytes(model.TotalSize(cs.list())), model.HumanBytes(model.TotalSize(cs.tickedItems(false)))))}
+	lines := []string{" " + accent.Bold(true).Render("Apps") + faint.Render(fmt.Sprintf("  %s · found %s", count, model.HumanBytes(model.TotalSize(cs.list()))))}
 	if cs.scanning {
-		lines = append(lines, faint.Render(" Looking at your apps…"))
+		lines = append(lines, m.scanProgress(cs, "Looking at your apps…"))
 	}
 	for _, n := range cs.screenNotes() {
-		lines = append(lines, " "+warn.Render(oneLine(n)))
+		lines = append(lines, notice(n, m.width, warn)...)
 	}
 	groups := make([]string, 0, len(cs.errs))
 	for g := range cs.errs {
@@ -104,7 +105,7 @@ func (appsScreen) preamble(m *Model) []string {
 	}
 	slices.Sort(groups)
 	for _, g := range groups {
-		lines = append(lines, " "+danger.Render(oneLine("Couldn't check "+g+": "+cs.errs[g])))
+		lines = append(lines, notice("Couldn't check "+g+": "+cs.errs[g], m.width, danger)...)
 	}
 	return lines
 }
@@ -160,16 +161,28 @@ func (appsScreen) rows(m *Model) []row {
 		case g.App == nil && len(g.Leftovers) == 1:
 			detail = "1 item"
 		case g.App != nil && g.App.Reason() != "":
-			detail, style = g.App.Detail+" · "+g.App.Reason(), warn
+			detail, style = g.App.Reason(), warn
+			if m.width >= 105 && g.App.Detail != "" {
+				detail += " · " + g.App.Detail
+			}
+		case g.App != nil && g.App.UnusedDays > 0:
+			detail, style = unusedLabel(g.App.Detail), accent.Bold(true)
 		case g.App != nil:
 			detail = g.App.Detail
 		}
-		rows = append(rows, row{cells: []string{arrow + " " + tickBox(model.GroupTick(all, cs.ticked)) + " " + g.Name, size, detail},
-			styles: []lipgloss.Style{plain, plain, style}, match: match, item: appGroupRef{key}})
+		name := g.Name
+		if g.App != nil {
+			if m.technical {
+				name = g.App.ID
+			}
+			match += " " + g.App.ID + " " + source(*g.App)
+		}
+		rows = append(rows, row{cells: []string{arrow + " " + tickBox(model.GroupTick(all, cs.ticked)) + " " + name, size, detail},
+			styles: []lipgloss.Style{bold, bold, style}, match: match, item: appGroupRef{key}})
 		if !cs.open[key] {
 			continue
 		}
-		for _, it := range all {
+		for i, it := range all {
 			box := "[ ]"
 			if cs.ticked[it.ID] && it.Tickable() {
 				box = "[x]"
@@ -178,10 +191,13 @@ func (appsScreen) rows(m *Model) []row {
 			if it.IsApp() {
 				label, where, detail = "app", model.HomePath(m.deps.Home, it.Paths[0]), ""
 			}
+			if m.technical && len(it.Paths) > 0 {
+				where = it.Paths[0]
+			}
 			if r := it.Reason(); r != "" {
 				detail, style = r, warn
 			}
-			rows = append(rows, row{cells: []string{"    " + box + " " + label + "  " + where, sizeText(it), detail},
+			rows = append(rows, row{cells: []string{treeBranch(i, len(all)) + box + " " + label + "  " + where, sizeText(it), detail},
 				styles: []lipgloss.Style{plain, plain, style}, match: match, item: it})
 		}
 	}
@@ -252,7 +268,7 @@ func (m *Model) tickApps(item any) {
 		g = m.appGroup(v.Bundle)
 	case appGroupRef:
 		if v.key == removedKey {
-			m.setMsg("Tick these one at a time: each one could still belong to an app Spotlight can't see.", warn)
+			m.setMsg("Select these one at a time: each one could still belong to an app Spotlight can't see.", warn)
 			return
 		}
 		g = m.appGroup(v.key)
@@ -281,7 +297,7 @@ func (m *Model) tickApps(item any) {
 				cs.ticked[it.ID] = on
 			}
 			if on {
-				m.setMsg(g.Name+" "+app.Reason()+", so only its files are ticked. f shows it in Finder.", warn)
+				m.setMsg(g.Name+" "+app.Reason()+", so only its files are selected. f shows it in Finder.", warn)
 			}
 		}
 		return
@@ -323,4 +339,15 @@ func (m *Model) reveal(item any) tea.Cmd {
 func startsLower(s string) bool {
 	r, _ := utf8.DecodeRuneInString(s)
 	return unicode.IsLower(r)
+}
+
+// Keep approximate dates approximate. A scanner may use the settings file
+// when Spotlight has no last-opened date.
+func unusedLabel(detail string) string {
+	for _, prefix := range []string{"not opened in ", "not used in "} {
+		if duration, ok := strings.CutPrefix(detail, prefix); ok {
+			return "Unused · " + duration
+		}
+	}
+	return detail
 }

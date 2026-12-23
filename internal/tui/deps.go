@@ -24,6 +24,10 @@ type Actions interface {
 
 // Deps are everything the TUI needs from the rest of soap.
 type Deps struct {
+	Terminal    string
+	CheckFolder func(path string) error
+	OpenPrivacy func(panel string) error
+
 	Collect  func(ctx context.Context, opt engine.Options) engine.Snapshot
 	Actions  Actions
 	Hostname func(ip netip.Addr) string // "" while unknown; nil turns hostnames off

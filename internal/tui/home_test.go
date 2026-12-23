@@ -26,18 +26,20 @@ func TestSoapOpensOnHome(t *testing.T) {
 	if h.m.tab != model.TabHome || !strings.Contains(h.screen(), "Needs attention") {
 		t.Fatalf("soap opens on Home:\n%s", h.screen())
 	}
-	for key, name := range map[string]string{"1": "Ports", "2": "Connections", "3": "Memory", "4": "Junk", "5": "Dev", "6": "Disk", "7": "Dupes", "8": "Apps", "0": "Home"} {
+	for key, name := range map[string]string{"1": "Ports", "2": "Network", "3": "Memory", "4": "Cleanup", "5": "Developer", "6": "Disk", "7": "Duplicates", "8": "Apps", "0": "Home"} {
 		h.press(key)
 		if got := h.m.screens[h.m.tab].name(); got != name {
 			t.Errorf("%s opens %s, want %s", key, got, name)
 		}
 	}
-	for tab, name := range map[int]string{model.TabPorts: "Ports", model.TabJunk: "Junk", model.TabDisk: "Disk", model.TabApps: "Apps"} {
+	for tab, name := range map[int]string{model.TabPorts: "Ports", model.TabJunk: "Cleanup", model.TabDisk: "Disk", model.TabApps: "Apps"} {
 		if got := h.m.screens[tab].name(); got != name {
 			t.Errorf("model's tab %d is %s, want %s", tab, got, name)
 		}
 	}
-	if !strings.Contains(h.screen(), " 0 Home ") {
+	// Mono mode brackets the active tab. Check the first label in both forms.
+	tabs := strings.Split(h.screen(), "\n")[1]
+	if !strings.HasPrefix(strings.TrimLeft(tabs, " ["), "0 Home") {
 		t.Errorf("the tab line starts with 0 Home:\n%s", h.screen())
 	}
 }
@@ -59,14 +61,14 @@ func TestHomeFillsAnEightyByTwentyWindow(t *testing.T) {
 	if !strings.HasPrefix(plain[2], "╭─ Needs attention") || !strings.HasPrefix(plain[17], "╰") {
 		t.Errorf("the box takes the rules' place:\n%s", s)
 	}
-	if !strings.Contains(plain[1], " 2 Conns ") || strings.Contains(plain[1], "Connections") {
-		t.Errorf("below 84 columns the tab line says 2 Conns: %q", plain[1])
+	if !strings.Contains(plain[1], " 2 Net ") || strings.Contains(plain[1], "Connections") {
+		t.Errorf("below 84 columns the tab line says 2 Net: %q", plain[1])
 	}
 	if !strings.Contains(plain[19], "j/k move") || !strings.Contains(plain[19], "enter open") || !strings.Contains(plain[19], "r scan again") {
 		t.Errorf("key line: %q", plain[19])
 	}
 	h.send(tea.WindowSizeMsg{Width: 84, Height: 20})
-	if tabs := strings.Split(h.screen(), "\n")[1]; !strings.Contains(tabs, " 2 Connections ") {
+	if tabs := strings.Split(h.screen(), "\n")[1]; !strings.Contains(tabs, " 2 Network ") {
 		t.Errorf("at 84 columns the full name fits: %q", tabs)
 	}
 }
@@ -78,7 +80,7 @@ func TestHomeShowsTheScansNumbers(t *testing.T) {
 	}
 	s := h.screen()
 	for _, want := range []string{
-		"│ ▸ ▲ Memory pressure is high", "4.2 GB of safe junk is ready to clean", "Quit Google Chrome to clean 2.0 GB of its caches", "The Simulators check failed: xcrun broke",
+		"▸ ▲ Memory pressure is high", "4.2 GB of safe junk is ready to clean", "Quit Google Chrome to clean 2.0 GB of its caches", "The Simulators check failed: xcrun broke",
 		"6.2 GB  4.2 GB safe", "1 check failed", "0 B  none unused", "not walked yet · enter walks", "not scanned yet · enter scans",
 	} {
 		if !strings.Contains(s, want) {
@@ -86,7 +88,7 @@ func TestHomeShowsTheScansNumbers(t *testing.T) {
 		}
 	}
 	h.press("4")
-	if !strings.Contains(h.screen(), "found 6.2 GB · 4.2 GB ticked") {
+	if !strings.Contains(h.screen(), "found 6.2 GB") || !strings.Contains(h.screen(), "4.2 GB selected") {
 		t.Errorf("Junk shows the same numbers:\n%s", h.screen())
 	}
 }
@@ -101,6 +103,7 @@ func TestCPUHistoryKeepsTwoMinutes(t *testing.T) {
 	if len(h.m.cpuHist) != 60 || h.m.cpuHist[0] != 10 {
 		t.Errorf("history keeps the last 60 samples: %d, first %v", len(h.m.cpuHist), h.m.cpuHist[0])
 	}
+	h.press("1")
 	status := strings.Split(h.screen(), "\n")[0]
 	_, after, _ := strings.Cut(status, "CPU ")
 	if graph, _, _ := strings.Cut(after, " "); len([]rune(graph)) != 8 {
@@ -118,9 +121,9 @@ func TestHomeIgnoresTheFilterSortAndEsc(t *testing.T) {
 
 func TestHelpSaysZeroToEight(t *testing.T) {
 	h := newHarness(t, portsSnapshot())
-	h.press("?")
+	h.press("H")
 	s := h.screen()
-	for _, want := range []string{"0-8", "open the selected line's tab (Home)", "on Home, scan Junk, Dev and Apps again", "Press any key to close this help."} {
+	for _, want := range []string{"0-8", "open the selected line's tab (Home)", "on Home scan Cleanup, Developer and Apps again", "esc close"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("help is missing %q:\n%s", want, s)
 		}

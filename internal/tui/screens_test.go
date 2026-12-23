@@ -40,7 +40,7 @@ func fullSnapshot() engine.Snapshot {
 
 func TestTabLineShowsEveryScreen(t *testing.T) {
 	s := newHarness(t, fullSnapshot()).screen()
-	for _, want := range []string{"0 Home", "1 Ports", "2 Connections", "3 Memory", "4 Junk", "8 Apps"} {
+	for _, want := range []string{"0 Home", "1 Ports", "2 Network", "3 Memory", "4 Cleanup", "8 Apps"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("tab line is missing %q:\n%s", want, s)
 		}
@@ -64,7 +64,7 @@ func TestConnectionsScreen(t *testing.T) {
 	})
 	h.press("2")
 	s := h.screen()
-	for _, want := range []string{"3 across 2 apps", "▸ Google Chrome", "820 KB/s", "rapportd", "new"} {
+	for _, want := range []string{"3 across 2 apps", "▸ Google Chrome", "820 KB/s", "macOS · Continuity", "new"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("screen is missing %q:\n%s", want, s)
 		}
