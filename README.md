@@ -268,7 +268,7 @@ GOARCH=amd64 CC="clang -arch x86_64" go build -trimpath -ldflags="-s -w" -o dist
 lipo -create -output dist/soap dist/soap-arm64 dist/soap-amd64
 codesign -s - -f dist/soap
 codesign --verify --strict --all-architectures dist/soap
-lipo -verify_arch arm64 x86_64 dist/soap
+lipo dist/soap -verify_arch arm64 x86_64
 (
   cd dist &&
     COPYFILE_DISABLE=1 tar -czf soap-macos-universal.tar.gz soap &&
