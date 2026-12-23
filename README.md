@@ -31,32 +31,18 @@ In your projects it finds `node_modules`, `vendor`, `.venv`, `Pods`, `target`, `
 ## Install or update
 
 Soap runs on macOS 13 Ventura or later on Apple silicon and Intel Macs.
-Choose one method. Both install into `~/.local/bin` without sudo. Run the same
-commands again to update.
+### Install [Soap v0.2.0](https://github.com/KhomerikiK/soap/releases/tag/v0.2.0)
 
-### Latest changes from main
-
-Use this for the newest screens and permission manager. You need Go 1.27.3 or
-later and the Xcode Command Line Tools (`xcode-select --install`).
-
-```bash
-mkdir -p "$HOME/.local/bin" &&
-  GOBIN="$HOME/.local/bin" CGO_ENABLED=1 go install github.com/KhomerikiK/soap/cmd/soap@main &&
-  "$HOME/.local/bin/soap" --help
-```
-
-### Latest published release
-
-This downloads the [universal binary](https://github.com/KhomerikiK/soap/releases/latest)
-and verifies its checksum before installation. No Go toolchain is needed.
-Releases may lag behind `main`.
+The universal binary includes both architectures. No Go toolchain or sudo is
+needed. This installs or replaces `~/.local/bin/soap` after verifying the
+archive against the release's SHA-256 checksum.
 
 ```bash
 (
   set -e
   work="$(mktemp -d)"
   cd "$work"
-  base=https://github.com/KhomerikiK/soap/releases/latest/download
+  base=https://github.com/KhomerikiK/soap/releases/download/v0.2.0
   archive=soap-macos-universal.tar.gz
   curl -fsSLO "$base/$archive"
   curl -fsSLO "$base/$archive.sha256"
@@ -64,7 +50,22 @@ Releases may lag behind `main`.
   tar -xzf "$archive" soap
   mkdir -p "$HOME/.local/bin"
   install -m 755 soap "$HOME/.local/bin/soap"
+  "$HOME/.local/bin/soap" --help
 )
+```
+
+For future updates, use `base=https://github.com/KhomerikiK/soap/releases/latest/download`
+in the same commands. The binary is ad hoc signed and has no Apple notarization.
+
+### Install with Go
+
+With Go 1.27.3 or later and the Xcode Command Line Tools installed, run the
+following for v0.2.0. Use `@main` in place of `@v0.2.0` for development builds.
+
+```bash
+mkdir -p "$HOME/.local/bin" &&
+  GOBIN="$HOME/.local/bin" CGO_ENABLED=1 go install github.com/KhomerikiK/soap/cmd/soap@v0.2.0 &&
+  "$HOME/.local/bin/soap" --help
 ```
 
 ### Start Soap
@@ -266,6 +267,13 @@ GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/soap-arm64 ./cmd/soap
 GOARCH=amd64 CC="clang -arch x86_64" go build -trimpath -ldflags="-s -w" -o dist/soap-amd64 ./cmd/soap
 lipo -create -output dist/soap dist/soap-arm64 dist/soap-amd64
 codesign -s - -f dist/soap
+codesign --verify --strict --all-architectures dist/soap
+lipo -verify_arch arm64 x86_64 dist/soap
+(
+  cd dist &&
+    COPYFILE_DISABLE=1 tar -czf soap-macos-universal.tar.gz soap &&
+    shasum -a 256 soap-macos-universal.tar.gz > soap-macos-universal.tar.gz.sha256
+)
 ```
 
 ## Uninstall
